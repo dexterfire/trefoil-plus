@@ -137,10 +137,7 @@ internal fun Conversation(
     onCancelQueued: (String) -> Unit = {}, onSteerQueued: (String) -> Unit = {}, onResumeQueue: () -> Unit = {},
     /** Dismissed prompt suggestions and how to dismiss one; the composer decides when the hint shows. */
     promptSuggestions: PromptSuggestionUi = PromptSuggestionUi(),
-    /** Phone attachment support: opened by the activity picker; the activity owns the uploaded refs. */
-    attachments: List<ChatAttachment> = emptyList(),
-    onPickFiles: (() -> Unit)? = null,
-    onRemoveAttachment: (ChatAttachment) -> Unit = {},
+    composerAttachments: ComposerAttachmentsUi? = null,
     submitWithAttachments: ((ComposerSubmission, List<ChatAttachment>) -> Unit)? = null,
     /** Actions on user messages (OpenCode Desktop parity). */
     onCopyMessage: ((ConversationMessage) -> Unit)? = null,
@@ -169,6 +166,8 @@ internal fun Conversation(
     val editorKey = state.environment?.id?.let { environment ->
         if (draft != null) ComposerDraftKey.NewThread(environment, draft.projectId) else state.selectedThreadId?.let { ComposerDraftKey.Reply(environment, it) }
     }
+    val attachments = editorKey?.let { composerAttachments?.files?.get(it) }.orEmpty()
+    val uploading = editorKey != null && composerAttachments?.picking == editorKey
     var text by rememberSaveable(state.environment?.id, composerKey) { mutableStateOf(editorKey?.let { composerDrafts.get(it)?.text }.orEmpty()) }
     // The store loads asynchronously: a stored draft that arrives later fills an untouched, empty composer, never one the user edited.
     var edited by rememberSaveable(state.environment?.id, composerKey) { mutableStateOf(false) }
@@ -206,7 +205,8 @@ internal fun Conversation(
      * user chose (the button's label or the menu entry); it is revalidated against the live state, never downgraded to a plain send.
      */
     fun submit(value: String, requested: FollowUpMode? = null): Boolean {
-        if ((value.isBlank() && attachments.isEmpty()) || submitted != null || !canSend) return false
+        if ((value.isBlank() && attachments.isEmpty()) || submitted != null || !canSend || uploading) return false
+        if (attachments.isNotEmpty() && (submitWithAttachments == null || requested == FollowUpMode.Steer || submissionId in sendsInFlight)) return false
         val route = routeSend(state, draft != null, requested)
         if (route == SendRoute.Refused) return false
         edited = true // the accepted send clears the stored draft; a late-loading one must not refill the composer
@@ -214,13 +214,12 @@ internal fun Conversation(
         revisionAtSend = editRevision
         submitted = value
         sentText = value
-        val pendingAttachments = attachments
-        if (draft != null) send(value)
+        if (draft != null && attachments.isEmpty()) send(value)
         else {
             submissionId?.let(onConsumeSendOutcome) // an earlier send the timeline already showed is superseded
-            val submission = newSubmission(state, value)
+            val submission = newSubmission(state, value).let { if (draft == null) it else it.copy(threadId = draft.threadId) }
             submissionId = submission.id
-            if (pendingAttachments.isNotEmpty() && submitWithAttachments != null) submitWithAttachments(submission, pendingAttachments)
+            if (attachments.isNotEmpty()) checkNotNull(submitWithAttachments)(submission, attachments)
             else submitMessage(submission, (route as? SendRoute.FollowUp)?.mode)
         }
         return true
@@ -406,7 +405,10 @@ internal fun Conversation(
                     if (thread != null && thread.isProviderNativeSubagentThread()) ReadOnlySubagentBar(thread, clock, onOpenParent)
                     else ConversationComposer(state, draft, text, ::editText, submitted != null, stopPending, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite,
                         stop = interrupt, onSend = { mode -> submit(text, mode) }, canWriteNow = rawState.canWrite, queueBusy = stopKey(state.environment?.id, state.selectedThreadId) in queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, promptSuggestions = promptSuggestions,
-                        attachments = attachments, onPickFiles = onPickFiles, onRemoveAttachment = onRemoveAttachment)
+                        attachments = attachments, uploading = uploading,
+                        canPickFiles = composerAttachments?.picking == null,
+                        onPickFiles = composerAttachments?.let { files -> editorKey?.let { key -> { files.pick(key) } } },
+                        onRemoveAttachment = { file -> editorKey?.let { composerAttachments?.remove?.invoke(it, file) } })
                 }
             }
         }
@@ -508,6 +510,8 @@ internal fun ConversationComposer(
     onCancelQueued: (String) -> Unit, onSteerQueued: (String) -> Unit, onResumeQueue: () -> Unit,
     promptSuggestions: PromptSuggestionUi = PromptSuggestionUi(),
     attachments: List<ChatAttachment> = emptyList(),
+    uploading: Boolean = false,
+    canPickFiles: Boolean = true,
     onPickFiles: (() -> Unit)? = null,
     onRemoveAttachment: (ChatAttachment) -> Unit = {},
 ) {
@@ -515,7 +519,8 @@ internal fun ConversationComposer(
     val compactHeight = LocalCompactHeight.current
     val layout = LocalConversationLayout.current
     val noticeStyle = TrefoilType.meta.copy(fontSize = 12.sp, color = c.muted)
-    val button = resolveComposerButton(state, draft != null, text, waiting, stopPending)
+    val button = resolveComposerButton(state, draft != null, text, waiting || uploading, stopPending, hasAttachments = attachments.isNotEmpty())
+    val canSteer = state.canSteer && attachments.isEmpty()
     // The field edits a TextFieldValue (selection, IME composition) that follows the caller's text: a change made elsewhere
     // (a settled send clears it, a restored draft fills it) replaces the value and puts the cursor at the end.
     // Only the caret is saved, never the text (that is the caller's draft), so a rotation or fold keeps the cursor where it was.
@@ -536,7 +541,7 @@ internal fun ConversationComposer(
             ComposerEnterDecision.Ignore -> false
             ComposerEnterDecision.Swallow -> true
             // Ctrl+Shift+Enter while a turn runs sends the way the primary button does not (Steer <-> Queue); with no alternate it is the primary send.
-            ComposerEnterDecision.Send -> { onSend((if (key.ctrl && key.shift) alternateFollowUp(button, state.canSteer) else null) ?: button.action.followUp); true }
+            ComposerEnterDecision.Send -> { onSend((if (key.ctrl && key.shift) alternateFollowUp(button, canSteer) else null) ?: button.action.followUp); true }
             ComposerEnterDecision.Newline -> {
                 if (key.isDown) edited(value.withLineBreak())
                 true
@@ -544,7 +549,7 @@ internal fun ConversationComposer(
         }
     }
     // Prompt suggestion: a ghost in the empty field's placeholder slot. Accepting writes it into the draft (never sends); see PromptSuggestionHint.kt.
-    val candidate = promptSuggestionCandidate(state, draft != null, text, waiting, canWriteNow, promptSuggestions.dismissed)
+    val candidate = promptSuggestionCandidate(state, draft != null, text, waiting || uploading || attachments.isNotEmpty(), canWriteNow, promptSuggestions.dismissed)
     val hint = rememberSettledPromptSuggestion(candidate, promptSuggestions.appearDelayMs)
     val ghostOn = hint.shown
     val reducedMotion = rememberAnimationsOff()
@@ -635,19 +640,7 @@ internal fun ConversationComposer(
                     }
                 }
                 if (popover) ComposerSuggestionsRow(suggestions, highlight.intValue.coerceIn(suggestions.indices), ::pickSuggestion)
-                if (attachments.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        attachments.forEach { attachment ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = c.s2, contentColor = c.text) {
-                                Row(Modifier.height(30.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(TfIcons.Attach, null, Modifier.size(14.dp), tint = c.muted)
-                                    Text(attachment.name, style = TrefoilType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    TfIconButton(TfIcons.Close, "Remove ${attachment.name}", { onRemoveAttachment(attachment) }, Modifier.size(28.dp), iconSize = 14.dp, tint = c.muted)
-                                }
-                            }
-                        }
-                    }
-                }
+                if (attachments.isNotEmpty()) ComposerAttachmentChips(attachments, enabled = !waiting && !uploading, onRemoveAttachment)
                 BasicTextField(
                     value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
@@ -669,11 +662,31 @@ internal fun ConversationComposer(
                 )
                 // Wide pane: the 48dp button and pill targets are paid for out of this row's own top and bottom padding, so the composer keeps its height.
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = if (layout.wide) 2.dp else 4.dp, bottom = if (layout.wide) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (onPickFiles != null) TfIconPill(TfIcons.Attach, { onPickFiles() }, enabled = state.canWrite && !state.busy, contentDescription = stringResource(R.string.attach_files))
+                    if (onPickFiles != null) TfIconPill(TfIcons.Attach, onPickFiles,
+                        enabled = canPickFiles && state.canWrite && !state.busy && !waiting, contentDescription = stringResource(R.string.attach_files))
                     ComposerPickers(state, draft, onSetRuntimeMode, onSetModel, onSetModelOption, onSetModelFavorite, Modifier.weight(1f))
                     // Wide: the two follow-up deliveries are visible next to the button instead of behind its long press.
-                    if (layout.wide && button.offersAlternate && text.isNotBlank()) FollowUpChoice(button.action, state.canSteer, button.enabled, onSend)
-                    PrimaryComposerButton(button, state.canSteer, stop, onSend)
+                    if (layout.wide && button.offersAlternate && text.isNotBlank() && attachments.isEmpty()) FollowUpChoice(button.action, canSteer, button.enabled, onSend)
+                    PrimaryComposerButton(button, canSteer, stop, onSend)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComposerAttachmentChips(attachments: List<ChatAttachment>, enabled: Boolean, remove: (ChatAttachment) -> Unit) {
+    val c = Tf.colors
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        attachments.forEach { attachment ->
+            Surface(shape = RoundedCornerShape(10.dp), color = c.s2, contentColor = c.text) {
+                Row(Modifier.height(30.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(TfIcons.Attach, null, Modifier.size(14.dp), tint = c.muted)
+                    Text(attachment.name, style = TrefoilType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TfIconButton(TfIcons.Close, stringResource(R.string.remove_attachment, attachment.name), { remove(attachment) },
+                        Modifier.size(28.dp), enabled = enabled, iconSize = 14.dp, tint = c.muted)
                 }
             }
         }

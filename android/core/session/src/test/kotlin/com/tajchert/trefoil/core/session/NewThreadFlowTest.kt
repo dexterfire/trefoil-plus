@@ -338,6 +338,25 @@ class NewThreadFlowTest {
     assertEquals("queue_after_active", f.payloads("orchestration.dispatchCommand").single().obj("dispatchMode").string("type"))
   }
 
+  @Test fun attachmentOnlyReplyDispatchesWithoutText() = withServer { f ->
+    f.client.selectThread("t")
+    withTimeout(5_000) { f.client.state.first { it.canWrite && it.selectedThreadId == "t" } }
+    f.client.sendMessageWithAttachments("", listOf(ChatAttachment("file_1", "report.txt", "text/plain", 10, "file")))
+    val reply = f.payloads("orchestration.dispatchCommand").single()
+    assertEquals("message.dispatch", reply.string("type"))
+    assertEquals("", reply.string("text"))
+    assertEquals("file_1", reply.objects("attachments").single().string("id"))
+    assertEquals("start_immediately", reply.obj("dispatchMode").string("type"))
+  }
+
+  @Test fun attachmentOnlyMessageCanLaunchThread() = withServer { f ->
+    val attachment = ChatAttachment("file_1", "report.txt", "text/plain", 10, "file")
+    f.client.launchThread(ThreadDraft("p", ModelOption("codex", "gpt-5")), "", listOf(attachment))
+    val initial = f.payloads("orchestration.launchThread").single().obj("initialMessage")
+    assertEquals("", initial.string("text"))
+    assertEquals("file_1", initial.objects("attachments").single().string("id"))
+  }
+
   @Test fun launchThreadValidatesDraftBeforeSending() = withServer { f ->
     try { f.client.launchThread(ThreadDraft("p", ModelOption("codex", "not-offered")), "hello"); fail("Unknown model must fail") } catch (_: IllegalStateException) { }
     try { f.client.launchThread(ThreadDraft("missing", ModelOption("codex", "gpt-5")), "hello"); fail("Unknown project must fail") } catch (_: IllegalStateException) { }

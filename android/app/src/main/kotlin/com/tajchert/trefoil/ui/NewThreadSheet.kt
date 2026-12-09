@@ -134,13 +134,16 @@ internal const val RECENT_PROJECT_LIMIT = 5
  * hands the prompt to the conversation, which sends it through its normal composer path.
  */
 @Composable
-internal fun NewThreadSheet(state: ClientState, dismiss: () -> Unit, start: (ThreadDraft, String) -> Unit, composerDrafts: ComposerDraftUi = ComposerDraftUi(), openProjectId: String? = null, onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> }) {
+internal fun NewThreadSheet(
+    state: ClientState, dismiss: () -> Unit, start: (ThreadDraft, String) -> Unit, composerDrafts: ComposerDraftUi = ComposerDraftUi(),
+    openProjectId: String? = null, onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> }, composerAttachments: ComposerAttachmentsUi? = null,
+) {
     // Today's bottom sheet below 600dp; a centred dialog above: 520dp in one column up to 839dp, 640x468dp in two panes from 840dp.
     val twoPane = windowSizeDp().width >= AdaptiveSpec.ExpandedMinWidth.dp
     TfAdaptiveSheet(
         onDismiss = dismiss, dialogMaxWidth = if (twoPane) AdaptiveSpec.DialogNewThreadWidth.dp else NEW_THREAD_MEDIUM_DIALOG_WIDTH,
         dialogMaxHeight = if (twoPane) NEW_THREAD_TWO_PANE_HEIGHT else Dp.Unspecified,
-    ) { NewThreadSheetContent(state, dismiss, start, composerDrafts = composerDrafts, openProjectId = openProjectId, onSetModelFavorite = onSetModelFavorite) }
+    ) { NewThreadSheetContent(state, dismiss, start, composerDrafts = composerDrafts, openProjectId = openProjectId, onSetModelFavorite = onSetModelFavorite, composerAttachments = composerAttachments) }
 }
 
 /** Dialog width from 600dp to 839dp windows (one column). From 840dp it is [AdaptiveSpec.DialogNewThreadWidth] in two panes. */
@@ -154,6 +157,7 @@ private val NEW_THREAD_PROJECT_COLUMN_WIDTH = 216.dp
 internal fun NewThreadSheetContent(
     state: ClientState, dismiss: () -> Unit, start: (ThreadDraft, String) -> Unit, modifier: Modifier = Modifier, initiallyCollapsed: Boolean? = null,
     composerDrafts: ComposerDraftUi = ComposerDraftUi(), openProjectId: String? = null, onSetModelFavorite: (ModelKey, Boolean) -> Unit = { _, _ -> },
+    composerAttachments: ComposerAttachmentsUi? = null,
 ) {
     val c = Tf.colors
     val environmentId = state.environment?.id
@@ -256,7 +260,10 @@ internal fun NewThreadSheetContent(
             projectId = id
         }
     }
-    val canStart = state.canLaunchThreads && !state.busy && selectedProject != null && model != null
+    val attachmentKey = environmentId?.let { env -> selectedProject?.let { ComposerDraftKey.NewThread(env, it.id) } }
+    val attachments = attachmentKey?.let { composerAttachments?.files?.get(it) }.orEmpty()
+    val uploading = attachmentKey != null && composerAttachments?.picking == attachmentKey
+    val canStart = state.canLaunchThreads && !state.busy && selectedProject != null && model != null && !uploading
     // Ctrl/Meta+Enter starts the thread exactly as the Start button does, under the same rule, once: a held key or a second press does nothing.
     var startedByKey by remember { mutableStateOf(false) }
     // The field edits a TextFieldValue that follows the prompt (as the message box does), so the key handler can see an IME composition.
@@ -352,7 +359,14 @@ internal fun NewThreadSheetContent(
                     cursorColor = c.accent, focusedPlaceholderColor = c.muted, unfocusedPlaceholderColor = c.muted,
                 ),
             )
+            if (attachments.isNotEmpty() && attachmentKey != null) {
+                ComposerAttachmentChips(attachments, enabled = !uploading) { composerAttachments?.remove?.invoke(attachmentKey, it) }
+            }
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (composerAttachments != null && attachmentKey != null) {
+                    TfIconPill(TfIcons.Attach, { composerAttachments.pick(attachmentKey) },
+                        enabled = canStart && composerAttachments.picking == null, contentDescription = stringResource(R.string.attach_files))
+                }
                 Spacer(Modifier.weight(1f))
                 TfTooltip("Start") { FilledIconButton(
                     onClick = { model?.let { start(ThreadDraft(projectId, it, mode, modelOptions = it.validOptions(explicitOptions)), prompt) } }, enabled = canStart, modifier = Modifier.size(48.dp).focusRing().handPointer(canStart),

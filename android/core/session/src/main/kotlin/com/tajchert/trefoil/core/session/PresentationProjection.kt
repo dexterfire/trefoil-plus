@@ -193,6 +193,14 @@ private fun pendingBackgroundWorkHoldsCompletion(tasks: List<JsonObject>): Boole
         task.optionalText("kind") !in setOf("command", "monitor")
 }
 
+/** Pending requests belong to the current thread. The visible timeline may omit their items. */
+internal fun runtimeRequestItem(projection: JsonObject, requestId: String): JsonObject? {
+    fun matches(item: JsonObject) = item.string("requestId") == requestId &&
+        item.string("type") in setOf("user_input_request", "approval_request")
+    return projection.objects("turnItems").lastOrNull(::matches)
+        ?: projection.objects("visibleTurnItems").lastOrNull { matches(it.obj("item")) }?.obj("item")
+}
+
 /** Projected position spans inherited and local items; native ordinals do not. */
 internal fun presentationItems(projection: JsonObject): List<JsonObject> {
     if (projection["visibleTurnItems"] !is JsonArray) return projection.objects("turnItems")

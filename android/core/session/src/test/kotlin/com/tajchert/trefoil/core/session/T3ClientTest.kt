@@ -283,7 +283,7 @@ class T3ClientTest {
        when (request.string("tag")) {
          "server.getConfig" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"providers":[{"instanceId":"codex","driver":"codex","displayName":"Fixture Codex","accentColor":"#123456","enabled":true,"models":[{"slug":"test","name":"Test"}]},{"instanceId":"historical-account","driver":"claudeAgent","displayName":"Previous account","enabled":false,"models":[{"slug":"hidden","name":"Hidden"}]}]}}}""")
          "orchestration.subscribeShell" -> chunk("""{"kind":"snapshot","snapshot":{"snapshotSequence":1,"projects":[{"id":"p","title":"Project","workspaceRoot":"/tmp/p"}],"threads":[{"id":"t","projectId":"p","title":"Thread","status":"idle"}],"archivedThreads":[]}}, {"kind":"synchronized"}""")
-         "orchestration.subscribeThread" -> chunk("""{"kind":"snapshot","snapshotSequence":2,"projection":{"thread":{"id":"t"},"runs":[{"id":"run","status":"waiting","requestedAt":"2026-11-06T10:00:00Z","activeAttemptId":"attempt"}],"attempts":[{"id":"attempt","runId":"run","status":"running","attemptOrdinal":1,"reason":"initial"}],"messages":[{"id":"m","role":"assistant","text":"Hello","streaming":true}],"turnItems":[{"id":"item","type":"user_input_request","requestId":"optional","questions":[{"id":"q","question":"Optional?","options":[],"required":false}]}],"runtimeRequests":[{"id":"optional","kind":"user_input","status":"pending","responseCapability":{"type":"live"}},{"id":"unsupported","kind":"auth_refresh","status":"pending","responseCapability":{"type":"not_resumable"}}]}}, {"kind":"synchronized"}""")
+         "orchestration.subscribeThread" -> chunk("""{"kind":"snapshot","snapshotSequence":2,"projection":{"thread":{"id":"t"},"runs":[{"id":"run","status":"waiting","requestedAt":"2026-11-06T10:00:00Z","activeAttemptId":"attempt"}],"attempts":[{"id":"attempt","runId":"run","status":"running","attemptOrdinal":1,"reason":"initial"}],"messages":[{"id":"m","role":"assistant","text":"Hello","streaming":true}],"turnItems":[{"id":"item","type":"user_input_request","requestId":"optional","questions":[{"id":"q","question":"Optional?","options":[],"required":false}]},{"id":"question","type":"user_input_request","requestId":"choice","responseMode":"message","questions":[{"id":"format","question":"Pick a format","options":[{"label":"PDF","value":"pdf"}]}]},{"id":"stale","type":"user_input_request","requestId":"stale","questions":[{"id":"q","question":"Stale?","options":[]}]}],"visibleTurnItems":[{"position":0,"item":{"id":"m-item","type":"assistant_message","messageId":"m"}}],"runtimeRequests":[{"id":"optional","kind":"user_input","status":"pending","responseCapability":{"type":"live"}},{"id":"choice","kind":"user_input","status":"pending","responseCapability":{"type":"message"}},{"id":"stale","kind":"user_input","status":"pending","responseCapability":{"type":"not_resumable"}},{"id":"unsupported","kind":"auth_refresh","status":"pending","responseCapability":{"type":"not_resumable"}}]}}, {"kind":"synchronized"}""")
          "orchestration.dispatchCommand" -> { synchronized(mutations) { mutations.add(request.obj("payload")) }
            if (request.obj("payload").string("type") == "runtime-request.respond") webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"sequence":3}}}""")
            else webSocket.close(1000, "disconnect before receipt") }
@@ -316,12 +316,19 @@ class T3ClientTest {
      try { client.respond("unsupported", "accept"); fail("Unsupported request must fail") } catch (_: IllegalStateException) { }
      client.respond("optional", "", emptyMap())
      assertEquals("", mutations.single().obj("answers").string("q"))
+     assertFalse(ready.requests.first { it.id == "stale" }.canApprove)
+     val choice = ready.requests.first { it.id == "choice" }
+     assertTrue(choice.canApprove)
+     assertEquals(listOf("PDF"), choice.questions.single().options)
+     client.respond("choice", "", mapOf("format" to listOf("PDF")))
+     assertEquals("pdf", mutations.last().obj("answers").string("format"))
+
      try { client.sendMessage("next"); fail("Uncertain mutation must fail explicitly") } catch (_: IllegalStateException) { }
      assertFalse(client.state.value.canWrite)
      assertEquals("queue_after_active", mutations.last().obj("dispatchMode").string("type"))
      assertTrue(mutations.last().string("commandId").isNotBlank())
      enqueueConnect(); client.reconnect(); withTimeout(5_000) { client.state.first { it.canWrite } }
-     assertEquals(2, mutations.size)
+     assertEquals(3, mutations.size)
      assertTrue(synchronized(acks) { acks.size >= 2 })
      val requests = (1..8).mapNotNull { server.takeRequest(1, TimeUnit.SECONDS) }
      assertTrue(requests.any { it.path?.startsWith("/ws?wsTicket=ticket-secret&orchestrationProtocol=2") == true })

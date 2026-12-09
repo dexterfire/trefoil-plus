@@ -61,6 +61,29 @@ class ComposerDraftUiTest {
         assertTrue(written.last().second.contains("resume me") && written.last().second.contains("!"))
     }
 
+    @Test fun newThreadSheetCanStartWithAFileAndNoText() {
+        val state = ClientState(environment = SavedEnvironment("e", "E", "https://e.test", "t"),
+            projects = listOf(alpha), models = listOf(ModelOption("codex", "gpt-5")), canWrite = true)
+        val key = ComposerDraftKey.NewThread("e", alpha.id)
+        val file = ChatAttachment("file_1", "report.txt", "text/plain", 10, "file")
+        var picked: ComposerDraftKey? = null
+        var started: String? = null
+        val files = ComposerAttachmentsUi(mapOf(key to listOf(file)), null, { picked = it }, { _, _ -> })
+        compose.setContent {
+            TrefoilTheme {
+                NewThreadSheetContent(state, {}, { _, text -> started = text }, composerAttachments = files)
+            }
+        }
+        compose.onNodeWithText(file.name).assertExists()
+        val attachLabel = compose.activity.getString(com.tajchert.trefoil.R.string.attach_files)
+        compose.onNodeWithContentDescription(attachLabel).performClick()
+        compose.onNodeWithContentDescription("Start").performClick()
+        compose.runOnIdle {
+            assertEquals(key, picked)
+            assertEquals("", started)
+        }
+    }
+
     @Test fun sheetWritesNothingBeforeTheDraftsLoad() {
         val state = ClientState(environment = SavedEnvironment("e", "E", "https://e.test", "t"), projects = listOf(alpha, beta), models = listOf(ModelOption("codex", "gpt-5")))
         val written = mutableListOf<ComposerDraftKey>()

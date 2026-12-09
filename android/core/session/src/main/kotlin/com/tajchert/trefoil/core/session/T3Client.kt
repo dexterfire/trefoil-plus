@@ -1242,12 +1242,14 @@ class T3Client(
         val items = presentationItems(value)
         val promotion = steerPromotion(value)
         val requests = value.objects("runtimeRequests").filter { it.string("status") == "pending" }.map { request ->
-            val item = items.firstOrNull { it.string("requestId") == request.string("id") } ?: JsonObject(emptyMap())
+            val item = runtimeRequestItem(value, request.string("id")) ?: JsonObject(emptyMap())
             val questions = item.objects("questions").map { q -> Question(q.string("id"), q.string("question"), q.objects("options").map { it.string("label") }, q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true, q["required"]?.jsonPrimitive?.booleanOrNull != false) }
             val kind = request.string("kind")
             val offered = item.objects("options").map { it.string("decision") }
             val basicApproval = item.string("type") == "approval_request" && (offered.isEmpty() || ("accept" in offered && "decline" in offered))
-            val supported = request.obj("responseCapability").string("type") == "live" && (basicApproval || item.string("type") == "user_input_request")
+            val capability = request.obj("responseCapability").string("type")
+            val userInput = kind == "user_input" && item.string("type") == "user_input_request" && questions.isNotEmpty()
+            val supported = (capability == "live" && basicApproval) || (capability in setOf("live", "message") && userInput)
             RuntimeRequest(request.string("id"), item.string("prompt").ifBlank { kind }, if (supported) item.string("reason") else "Respond using another T3 client: unsupported or non-resumable request", questions, supported)
         }
         // Highest ordinal; the stable sort keeps wire order for runs without one.
@@ -1715,9 +1717,7 @@ class T3Client(
         rpc("attachments.delete", buildJsonObject { put("attachmentId", attachmentId) }, epoch)
     }
 
-    /** Sends a message with already-uploaded T3 attachment references, like T3 mobile's `message.dispatch`. */
-    override suspend fun sendMessageWithAttachments(text: String, attachments: List<ChatAttachment>) {
-        require(text.isNotBlank() || attachments.isNotEmpty()) { "Message is empty" }
+    private fun attachmentReferences(attachments: List<ChatAttachment>): JsonArray {
         require(attachments.size <= 100) { "Too many attachments; the limit is 100" }
         require(attachments.all { a ->
             a.id.isNotBlank() && a.id.length <= 128 && Regex("^[a-z0-9_-]+$").matches(a.id) &&
@@ -1725,15 +1725,21 @@ class T3Client(
         }) { "Invalid attachment reference" }
         val imageBytes = attachments.filter { it.type == "image" }.sumOf { it.sizeBytes }
         require(imageBytes <= 80L * 1024 * 1024) { "Images exceed the 80 MiB total limit" }
-        val refs = JsonArray(attachments.map { a -> buildJsonObject {
+        return JsonArray(attachments.map { a -> buildJsonObject {
             put("type", a.type); put("id", a.id); put("name", a.name.trim()); put("mimeType", a.mimeType.trim()); put("sizeBytes", a.sizeBytes)
         } })
-        dispatch("message.dispatch", "message") { buildJsonObject {
+    }
+
+    /** Sends a message with already-uploaded T3 attachment references, like T3 mobile's `message.dispatch`. */
+    override suspend fun sendMessageWithAttachments(text: String, attachments: List<ChatAttachment>) {
+        require(text.isNotBlank() || attachments.isNotEmpty()) { "Message is empty" }
+        val refs = attachmentReferences(attachments)
+        dispatchSelected("message") { command("message.dispatch", buildJsonObject {
             provenance()
             put("messageId", UUID.randomUUID().toString()); put("text", text); put("attachments", refs)
             skillContext(text)?.let { put("context", it) }
             put("dispatchMode", buildJsonObject { put("type", messageDispatchMode(state.value)) })
-        } }
+        }) }
     }
 
     /** Rolls the selected thread back to just before the run carrying [messageId], like T3's revert. */
@@ -1821,8 +1827,12 @@ class T3Client(
      * outcome is deduplicated by the server (`resumed`) instead of creating a second thread. The
      * initial `messageId` is derived from the command so a resend carries the same one.
      */
-    override suspend fun launchThread(draft: ThreadDraft, firstMessage: String): String = mutating {
-        require(firstMessage.isNotBlank()) { "Message is empty" }
+    override suspend fun launchThread(draft: ThreadDraft, firstMessage: String): String =
+        launchThread(draft, firstMessage, emptyList())
+
+    override suspend fun launchThread(draft: ThreadDraft, firstMessage: String, attachments: List<ChatAttachment>): String = mutating {
+        require(firstMessage.isNotBlank() || attachments.isNotEmpty()) { "Message is empty" }
+        val refs = attachmentReferences(attachments)
         require(draft.threadId.isNotBlank() && draft.commandId.isNotBlank()) { "Invalid draft identity" }
         val (epoch, payload) = synchronized(lifecycleLock) {
             // A new thread depends on the shell (projects, models), not on whichever thread is open.
@@ -1834,7 +1844,7 @@ class T3Client(
             val options = model.validOptions(draft.modelOptions)
             generation to buildJsonObject {
                 put("commandId", draft.commandId); put("threadId", draft.threadId); put("creationSource", CREATION_SOURCE)
-                put("projectId", draft.projectId); put("title", threadTitleSeed(firstMessage)); put("generateTitle", true)
+                put("projectId", draft.projectId); put("title", threadTitleSeed(firstMessage.ifBlank { attachments.first().name })); put("generateTitle", true)
                 put("modelSelection", buildJsonObject {
                     put("instanceId", model.instanceId); put("model", model.model)
                     if (options.isNotEmpty()) put("options", modelOptionsJson(options))
@@ -1842,7 +1852,8 @@ class T3Client(
                 put("runtimeMode", draft.runtimeMode.wire); put("interactionMode", "default")
                 put("workspaceStrategy", buildJsonObject { put("type", "root") })
                 put("initialMessage", buildJsonObject {
-                    put("messageId", initialMessageId(draft.commandId)); put("text", firstMessage); put("attachments", JsonArray(emptyList()))
+                    put("messageId", initialMessageId(draft.commandId)); put("text", firstMessage); put("attachments", refs)
+                    skillContext(firstMessage)?.let { put("context", it) }
                 })
             }
         }
@@ -2176,25 +2187,24 @@ class T3Client(
         }
         failure?.let { throw it }
     }
-    override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>): Unit = mutating {
-        awaitFreshThread()
-        requireWrite()
-        val request = state.value.requests.firstOrNull { it.id == requestId } ?: error("Request is no longer pending")
-        check(request.canApprove) { "Use another T3 client to respond to this request" }
-        val item = presentationItems(projection).firstOrNull { it.string("requestId") == requestId } ?: error("Missing request detail")
-        dispatch("runtime-request.respond", "response") { buildJsonObject {
-            put("requestId", requestId)
-            if (item.string("type") == "user_input_request") {
-                val questions = item.objects("questions")
-                questions.forEach { q -> if (q["required"]?.jsonPrimitive?.booleanOrNull != false) require(!answers[q.string("id")].isNullOrEmpty()) { "Answer each required question" } }
-                put("answers", buildJsonObject { questions.forEach { q ->
-                    val labels = answers[q.string("id")].orEmpty()
-                    val values = labels.map { label -> q.objects("options").firstOrNull { it.string("label") == label }?.let { it.string("value").ifBlank { label } } ?: label }
-                    put(q.string("id"), if (q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true) JsonArray(values.map(::JsonPrimitive)) else JsonPrimitive(values.firstOrNull().orEmpty()))
-                } })
-            } else { val offered = item.objects("options").map { it.string("decision") }; require(offered.isEmpty() || decision in offered) { "This response is not offered by the provider" }; require(decision in setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")) { "Invalid approval decision" }; put("decision", decision) }
-        } }
-    }
+    override suspend fun respond(requestId: String, decision: String, answers: Map<String, List<String>>): Unit =
+        dispatchSelected("response") {
+            val request = state.value.requests.firstOrNull { it.id == requestId } ?: error("Request is no longer pending")
+            check(request.canApprove) { "Use another T3 client to respond to this request" }
+            val item = runtimeRequestItem(projection, requestId) ?: error("Missing request detail")
+            command("runtime-request.respond", buildJsonObject {
+                put("requestId", requestId)
+                if (item.string("type") == "user_input_request") {
+                    val questions = item.objects("questions")
+                    questions.forEach { q -> if (q["required"]?.jsonPrimitive?.booleanOrNull != false) require(!answers[q.string("id")].isNullOrEmpty()) { "Answer each required question" } }
+                    put("answers", buildJsonObject { questions.forEach { q ->
+                        val labels = answers[q.string("id")].orEmpty()
+                        val values = labels.map { label -> q.objects("options").firstOrNull { it.string("label") == label }?.let { it.string("value").ifBlank { label } } ?: label }
+                        put(q.string("id"), if (q["multiSelect"]?.jsonPrimitive?.booleanOrNull == true) JsonArray(values.map(::JsonPrimitive)) else JsonPrimitive(values.firstOrNull().orEmpty()))
+                    } })
+                } else { val offered = item.objects("options").map { it.string("decision") }; require(offered.isEmpty() || decision in offered) { "This response is not offered by the provider" }; require(decision in setOf("accept", "acceptForSession", "acceptAlways", "decline", "cancel")) { "Invalid approval decision" }; put("decision", decision) }
+            })
+        }
     override suspend fun reconnect() {
         val environment = state.value.environment ?: error("Pair an environment first")
         val routes = synchronized(lifecycleLock) { lastRoutes?.takeIf { it.first == environment.id }?.second }

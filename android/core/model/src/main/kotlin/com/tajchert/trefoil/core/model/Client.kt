@@ -449,6 +449,10 @@ interface TrefoilClient {
      * a request that may have reached the server fails with [UncertainOutcomeException].
      */
     suspend fun launchThread(draft: ThreadDraft, firstMessage: String): String { error("Thread launch is unavailable") }
+    suspend fun launchThread(draft: ThreadDraft, firstMessage: String, attachments: List<ChatAttachment>): String {
+        check(attachments.isEmpty()) { "Launching with attachments is unavailable" }
+        return launchThread(draft, firstMessage)
+    }
     /** Dispatches `thread.runtime-mode.set` for the selected thread. */
     suspend fun setRuntimeMode(mode: RuntimeMode) { error("Runtime mode changes are unavailable") }
     /** Dispatches `thread.model-selection.set` for the selected thread. */

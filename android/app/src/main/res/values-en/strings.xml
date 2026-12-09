@@ -352,6 +352,7 @@
     <string name="message_revert">Revert message</string>
     <string name="message_fork">Fork from here</string>
     <string name="attach_files">Attach files</string>
+    <string name="remove_attachment">Remove attachment %1$s</string>
     <string name="image_previous">Previous image</string>
     <string name="image_next">Next image</string>
     <string name="settings_thread_density">Thread list height</string>

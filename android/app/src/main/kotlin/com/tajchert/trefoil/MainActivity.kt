@@ -126,28 +126,50 @@ class MainActivity : ComponentActivity() {
         }
         return lastPathSegment
     }
-    private val filePicker: androidx.activity.result.ActivityResultLauncher<String> =
-        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { uris ->
-            if (uris.isEmpty()) return@registerForActivityResult
-            lifecycleScope.launch {
-                val uploaded = uris.mapNotNull { uri ->
-                    val name = uri.displayName(this@MainActivity) ?: "attachment"
-                    val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-                    val content = try { contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(32 * 1024); var total = 0L
-                        while (true) { val n = input.read(buffer); if (n == -1) break; total += n; check(total <= 50L * 1024 * 1024) { "File exceeds 50 MiB" }; out.write(buffer, 0, n) }
-                        out.toByteArray()
-                    } } catch (_: Exception) { null }
-                    if (content == null) null else model.uploadAttachment(name, mime, content.size.toLong(), java.io.ByteArrayInputStream(content))
+    private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val target = model.attachmentPickerTarget.value ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                for (uri in uris) {
+                    try {
+                        val (name, mime, bytes) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val name = uri.displayName(this@MainActivity) ?: "attachment"
+                            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                            val bytes = checkNotNull(contentResolver.openInputStream(uri)) { "Could not open the file." }.use { input ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(32 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    check(out.size() + count <= 50 * 1024 * 1024) { "File exceeds 50 MiB." }
+                                    out.write(buffer, 0, count)
+                                }
+                                out.toByteArray()
+                            }
+                            Triple(name, mime, bytes)
+                        }
+                        model.uploadAttachment(target, name, mime, bytes)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        model.attachmentFailed(e.message ?: "Could not attach the file.")
+                    }
                 }
-                pendingAttachments = pendingAttachments + uploaded
-                pendingAttachmentTarget = model.state.value.environment?.id to model.state.value.selectedThreadId
+            } finally {
+                model.finishPickingAttachments()
             }
         }
-    /** Files the composer is about to send; the picker fills it, the send consumes it. */
-    private var pendingAttachments by mutableStateOf<List<com.tajchert.trefoil.core.model.ChatAttachment>>(emptyList())
-    /** Environment/thread the pending files were minted for; a mismatch drops them instead of sending to another thread. */
-    private var pendingAttachmentTarget: Pair<String?, String?>? = null
+    }
+
+    private fun pickAttachments(target: com.tajchert.trefoil.core.session.ComposerDraftKey) {
+        if (!model.beginPickingAttachments(target)) return
+        try {
+            filePicker.launch("*/*")
+        } catch (_: android.content.ActivityNotFoundException) {
+            model.finishPickingAttachments()
+            model.attachmentFailed("No file picker is available.")
+        }
+    }
     private val notificationPermission: androidx.activity.result.ActivityResultLauncher<String> = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Denied changes nothing else: the keep-alive service still runs, and Android only hides its notifications.
         permissionRequests.finished()
@@ -230,6 +252,8 @@ class MainActivity : ComponentActivity() {
             val downloads by model.fileDownloads.state.collectAsStateWithLifecycle()
             val environments by model.environments.collectAsStateWithLifecycle()
             val draft by model.draft.collectAsStateWithLifecycle()
+            val composerFiles by model.composerAttachments.collectAsStateWithLifecycle()
+            val pickingAttachments by model.attachmentPickerTarget.collectAsStateWithLifecycle()
             val notice by model.notice.collectAsStateWithLifecycle()
             val sendOutcomes by model.sendOutcomes.collectAsStateWithLifecycle()
             val sendsInFlight by model.sendsInFlight.collectAsStateWithLifecycle()
@@ -293,17 +317,11 @@ class MainActivity : ComponentActivity() {
                 onRefresh = model::refresh,
                 composerDrafts = composerDraftUi,
                 promptSuggestions = promptSuggestionUi,
-                attachments = pendingAttachments,
-                onPickFiles = { filePicker.launch("*/*") },
-                onRemoveAttachment = { pendingAttachments = pendingAttachments - it },
-                submitWithAttachments = { submission, files ->
-                    val target = model.state.value.environment?.id to model.state.value.selectedThreadId
-                    if (target == pendingAttachmentTarget) {
-                        model.submitMessageWithAttachments(submission, files)
-                        pendingAttachments = emptyList()
-                        pendingAttachmentTarget = null
-                    }
-                },
+                composerAttachments = com.tajchert.trefoil.ui.ComposerAttachmentsUi(
+                    composerFiles, pickingAttachments, ::pickAttachments,
+                    { key, file -> model.removeComposerAttachments(key, listOf(file)) },
+                ),
+                submitWithAttachments = model::submitMessageWithAttachments,
                 onCopyMessage = { message -> copyToClipboard(message.text) },
                 onRollbackMessage = { message, restoreFiles -> model.rollbackToMessage(message.id, restoreFiles) },
                 onForkMessage = { message -> model.forkFromMessage(message.id) },

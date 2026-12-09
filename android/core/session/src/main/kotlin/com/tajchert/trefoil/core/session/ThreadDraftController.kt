@@ -42,24 +42,31 @@ class ThreadDraftController(
 
     /** With a draft, the first message creates the thread; otherwise it goes to the selected thread. */
     fun send(text: String) {
-        val pending = _draft.value ?: return sendToThread(text)
+        if (_draft.value == null) sendToThread(text) else launchDraft(text)
+    }
+
+    /** Returns false if there is no draft to launch or a launch is already pending. */
+    fun launchDraft(text: String, attachments: List<ChatAttachment> = emptyList(), onSettled: (Boolean) -> Unit = {}): Boolean {
+        val pending = _draft.value ?: return false
         // The first tap's launch is still in flight and settles the composer itself.
-        if (launching) return
+        if (launching) return false
         launching = true
         val launchEnvironment = environmentId
         scope.launch {
             notice(null)
             var failure: String? = null
-            val id = try { client.launchThread(pending, text) }
+            val id = try { client.launchThread(pending, text, attachments) }
             catch (e: CancellationException) { currentCoroutineContext().ensureActive(); failure = LAUNCH_UNCERTAIN; null }
             catch (e: UncertainOutcomeException) { failure = LAUNCH_UNCERTAIN; null }
             catch (e: Exception) { failure = e.message ?: "Could not start the conversation. Reconnect and try again."; null }
             finally { launching = false }
+            onSettled(id != null)
             if (id == null) { launchFailed(failure ?: LAUNCH_UNCERTAIN); return@launch }
             clearIf(pending)
             // The user may have moved to another environment meanwhile; the thread is not there.
             if (client.state.value.environment?.id == launchEnvironment) open(id)
         }
+        return true
     }
     /** The draft and its ids stay; the thread may already exist, so check right away as well. */
     private fun launchFailed(message: String) {

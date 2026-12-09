@@ -24,7 +24,7 @@ sealed interface ComposerDraftKey {
  * reuses [threadId] and [commandId], so the server resumes instead of creating a duplicate. [text] is the
  * draft text at launch: the draft is cleared once the thread exists only if it was not edited since.
  */
-data class PendingLaunch(val threadId: String, val commandId: String, val text: String)
+data class PendingLaunch(val threadId: String, val commandId: String, val text: String, val attachmentIds: List<String> = emptyList())
 
 /**
  * Unsent composer text. The settings apply to [ComposerDraftKey.NewThread] only and use the sheet's
@@ -124,7 +124,7 @@ class ComposerDraftStore(
         val next = if (key is ComposerDraftKey.Reply) ComposerDraft(key, text.take(MAX_TEXT), updatedAtMillis = clock())
         else ComposerDraft(key, text.take(MAX_TEXT), modelInstanceId, model, runtimeMode, effort, current?.pendingLaunch, clock(), fastMode)
         if (current != null && current.copy(updatedAtMillis = next.updatedAtMillis) == next) return
-        if (!next.hasContent() && !next.hasSettings()) return clear(key)
+        if (!next.hasContent() && !next.hasSettings() && next.pendingLaunch == null) return clear(key)
         mutate(key) { it + (key to next) }
     }
 
@@ -203,13 +203,13 @@ class ComposerDraftStore(
      * replays that original payload. Not an edit: the revision stays. Returns false when it could not be persisted
      * (the launch may still go out; only a retry after a restart loses its identity).
      */
-    suspend fun recordLaunch(key: ComposerDraftKey.NewThread, threadId: String, commandId: String, text: String): Boolean {
+    suspend fun recordLaunch(key: ComposerDraftKey.NewThread, threadId: String, commandId: String, text: String, attachmentIds: List<String> = emptyList()): Boolean {
         loading.join()
         synchronized(lock) {
             val current = all[key]
             if (current?.pendingLaunch?.commandId != commandId) {
                 val base = current ?: ComposerDraft(key, text.take(MAX_TEXT), updatedAtMillis = clock())
-                all = all + (key to base.copy(pendingLaunch = PendingLaunch(threadId, commandId, text.take(MAX_TEXT))))
+                all = all + (key to base.copy(pendingLaunch = PendingLaunch(threadId, commandId, text.take(MAX_TEXT), attachmentIds)))
                 dirty = true
             }
             pendingWrite?.cancel(); pendingWrite = null
@@ -340,13 +340,13 @@ private data class StoredDraft(
 )
 
 @Serializable
-private data class StoredLaunch(val threadId: String, val commandId: String, val text: String)
+private data class StoredLaunch(val threadId: String, val commandId: String, val text: String, val attachmentIds: List<String> = emptyList())
 
 private fun ComposerDraft.toStored(): StoredDraft = when (val k = key) {
     is ComposerDraftKey.Reply -> StoredDraft(REPLY, k.environmentId, threadId = k.threadId, text = text, updatedAtMillis = updatedAtMillis)
     is ComposerDraftKey.NewThread -> StoredDraft(NEW_THREAD, k.environmentId, projectId = k.projectId, text = text,
         modelInstanceId = modelInstanceId, model = model, runtimeMode = runtimeMode, effort = effort,
-        launch = pendingLaunch?.let { StoredLaunch(it.threadId, it.commandId, it.text) }, updatedAtMillis = updatedAtMillis, fastMode = fastMode)
+        launch = pendingLaunch?.let { StoredLaunch(it.threadId, it.commandId, it.text, it.attachmentIds) }, updatedAtMillis = updatedAtMillis, fastMode = fastMode)
 }
 
 private fun StoredDraft.toDraft(): ComposerDraft? {
@@ -357,8 +357,8 @@ private fun StoredDraft.toDraft(): ComposerDraft? {
     }
     val draft = if (key is ComposerDraftKey.Reply) ComposerDraft(key, text.take(ComposerDraftStore.MAX_TEXT), updatedAtMillis = updatedAtMillis)
     else ComposerDraft(key, text.take(ComposerDraftStore.MAX_TEXT), modelInstanceId, model, runtimeMode, effort,
-        launch?.let { PendingLaunch(it.threadId, it.commandId, it.text) }, updatedAtMillis, fastMode)
-    return draft.takeIf { it.hasContent() || it.hasSettings() }
+        launch?.let { PendingLaunch(it.threadId, it.commandId, it.text, it.attachmentIds) }, updatedAtMillis, fastMode)
+    return draft.takeIf { it.hasContent() || it.hasSettings() || it.pendingLaunch != null }
 }
 
 private const val REPLY = "reply"

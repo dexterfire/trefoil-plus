@@ -354,6 +354,7 @@
     <string name="message_revert">Откатить сообщение</string>
     <string name="message_fork">Ответвить отсюда</string>
     <string name="attach_files">Прикрепить файлы</string>
+    <string name="remove_attachment">Удалить вложение %1$s</string>
     <string name="image_previous">Предыдущее изображение</string>
     <string name="image_next">Следующее изображение</string>
     <string name="settings_thread_density">Высота списка тредов</string>

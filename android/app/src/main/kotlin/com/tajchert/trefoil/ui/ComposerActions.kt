@@ -1,8 +1,17 @@
 package com.tajchert.trefoil.ui
 
+import com.tajchert.trefoil.core.model.ChatAttachment
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.FollowUpMode
 import com.tajchert.trefoil.core.model.threadBusy
+import com.tajchert.trefoil.core.session.ComposerDraftKey
+
+class ComposerAttachmentsUi(
+    val files: Map<ComposerDraftKey, List<ChatAttachment>>,
+    val picking: ComposerDraftKey?,
+    val pick: (ComposerDraftKey) -> Unit,
+    val remove: (ComposerDraftKey, ChatAttachment) -> Unit,
+)
 
 /** What the composer's primary (trailing) button does for the current text and thread state. */
 internal enum class ComposerPrimary(val description: String) {
@@ -59,16 +68,19 @@ internal fun stopKey(environmentId: String?, threadId: String?): String = "$envi
  * T3's composer send presentation. Blank text with something to stop shows Stop (disabled while a stop is
  * [stopPending], like desktop `useStopPhase`); text while the agent runs steers when the turn accepts it, otherwise queues.
  */
-internal fun resolveComposerButton(state: ClientState, isDraft: Boolean, text: String, waiting: Boolean, stopPending: Boolean): ComposerButton {
+internal fun resolveComposerButton(
+    state: ClientState, isDraft: Boolean, text: String, waiting: Boolean, stopPending: Boolean, hasAttachments: Boolean = false,
+): ComposerButton {
     val canSend = state.canWrite && !state.busy
     val running = state.runningFollowUp(isDraft)
-    if (text.isBlank() && !isDraft && state.canStop) return ComposerButton(ComposerPrimary.Stop, state.canWrite && !stopPending)
+    val hasMessage = text.isNotBlank() || hasAttachments
+    if (!hasMessage && !isDraft && state.canStop) return ComposerButton(ComposerPrimary.Stop, state.canWrite && !stopPending)
     val action = when {
         !running -> ComposerPrimary.Send
-        state.canSteer -> ComposerPrimary.Steer
+        state.canSteer && !hasAttachments -> ComposerPrimary.Steer
         else -> ComposerPrimary.Queue
     }
-    return ComposerButton(action, canSend && text.isNotBlank() && !waiting)
+    return ComposerButton(action, canSend && hasMessage && !waiting)
 }
 
 internal fun composerPlaceholder(state: ClientState, isDraft: Boolean): String = when {

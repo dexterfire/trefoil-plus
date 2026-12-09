@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
+import com.tajchert.trefoil.core.model.ChatAttachment
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ConnectionAttempt
 import com.tajchert.trefoil.core.model.ConnectionKind
@@ -30,6 +31,8 @@ import com.tajchert.trefoil.core.model.Project
 import com.tajchert.trefoil.core.model.SavedEnvironment
 import com.tajchert.trefoil.ui.ConnectionBanner
 import com.tajchert.trefoil.ui.MachinesScreen
+import com.tajchert.trefoil.core.session.ComposerDraftKey
+import com.tajchert.trefoil.ui.ComposerAttachmentsUi
 import com.tajchert.trefoil.ui.NewThreadSheetContent
 import com.tajchert.trefoil.ui.PairDialog
 import com.tajchert.trefoil.ui.SshConnectionDialog
@@ -137,6 +140,18 @@ private fun Machines(saved: List<SavedEnvironment>, state: ClientState, dark: Bo
 
 @PreviewTest @Preview(showBackground = true, widthDp = 400, heightDp = 800)
 @Composable fun NewThreadSheet_Collapsed_Light() = Phone { Column(Modifier.fillMaxWidth()) { NewThreadSheetContent(ScreenshotFixtures.connectedState().copy(models = ScreenshotFixtures.reasoningModels), dismiss = {}, start = { _, _ -> }, initiallyCollapsed = true) } }
+
+@PreviewTest @Preview(showBackground = true, widthDp = 400, heightDp = 800)
+@Composable fun NewThreadSheet_AttachmentOnly_Light() = Phone {
+    val state = ScreenshotFixtures.connectedState().copy(models = ScreenshotFixtures.reasoningModels)
+    val project = state.projects.first()
+    val key = ComposerDraftKey.NewThread(checkNotNull(state.environment).id, project.id)
+    val file = ChatAttachment("fixture_report", "report.txt", "text/plain", 10, "file")
+    Column(Modifier.fillMaxWidth()) {
+        NewThreadSheetContent(state, dismiss = {}, start = { _, _ -> }, openProjectId = project.id, initiallyCollapsed = true,
+            composerAttachments = ComposerAttachmentsUi(mapOf(key to listOf(file)), null, {}, { _, _ -> }))
+    }
+}
 
 private val manyProjects = listOf("api-gateway", "trefoil", "website", "infra", "docs", "mobile-ios", "billing", "design-system", "analytics")
     .map { Project(id = "p-$it", title = it, path = "/home/dev/work/$it") }

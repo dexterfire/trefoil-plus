@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.tajchert.trefoil.core.session.ComposerDraftKey
 import com.tajchert.trefoil.core.model.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -178,9 +179,7 @@ fun TrefoilApp(
     stoppedForwards: Map<String, StoppedForwardNotice> = emptyMap(),
     onDismissStoppedForwards: (environmentId: String) -> Unit = {},
     start: ShellStart = ShellStart(),
-    attachments: List<ChatAttachment> = emptyList(),
-    onPickFiles: (() -> Unit)? = null,
-    onRemoveAttachment: (ChatAttachment) -> Unit = {},
+    composerAttachments: ComposerAttachmentsUi? = null,
     submitWithAttachments: ((ComposerSubmission, List<ChatAttachment>) -> Unit)? = null,
     onCopyMessage: ((ConversationMessage) -> Unit)? = null,
     onRollbackMessage: ((ConversationMessage, Boolean) -> Unit)? = null,
@@ -617,7 +616,7 @@ fun TrefoilApp(
                                     newThreadEnabled = navModel.entries.newThreadEnabled, onOpenThread = select, onNewThread = newThreadInLastProject,
                                     leading = if (listHidden) ({ ShowThreadListButton(otherNeedsYou, showList) }) else null,
                                 ) else Conversation(state, onSend, onStop, onRespond, submitMessage = onSubmitMessage, sendOutcomes = sendOutcomes, sendsInFlight = sendsInFlight, onConsumeSendOutcome = onConsumeSendOutcome, stopPendingKeys = stopPendingKeys, queueOperationKeys = queueOperationKeys, onCancelQueued = onCancelQueued, onSteerQueued = onSteerQueued, onResumeQueue = onResumeQueue, onLoadActivity = onLoadActivity, composerDrafts = composerDrafts, promptSuggestions = promptSuggestions, fileDownloadUi = fileDownloadUi,
-                                     attachments = attachments, onPickFiles = onPickFiles, onRemoveAttachment = onRemoveAttachment, submitWithAttachments = submitWithAttachments,
+                                     composerAttachments = composerAttachments, submitWithAttachments = submitWithAttachments,
                                      onCopyMessage = onCopyMessage, onRollbackMessage = onRollbackMessage, onForkMessage = onForkMessage,
                                     draft = draft, onSetRuntimeMode = onSetRuntimeMode, onSetModel = onSetModel, onSetModelOption = onSetModelOption, onSetModelFavorite = onSetModelFavorite, sendFailed = sendFailed,
                                     onBack = if (backParent != null) ({ select(backParent.id) }) else if (twoPane) null else ({ cancelDraft(); showThread = false }),
@@ -765,9 +764,10 @@ fun TrefoilApp(
         }
         if (shortcutsOpen) KeyboardShortcutsDialog { shortcutsOpen = false }
         if (creating) NewThreadSheet(state, { creating = false }, { newDraft, prompt ->
-            seedPrompt = prompt.trim().takeIf { it.isNotEmpty() }
+            val key = state.environment?.id?.let { ComposerDraftKey.NewThread(it, newDraft.projectId) }
+            seedPrompt = prompt.trim().takeIf { it.isNotEmpty() || key?.let { composerAttachments?.files?.get(it) }.orEmpty().isNotEmpty() }
             onStartDraft(newDraft); creating = false; showThread = true
-        }, composerDrafts, creatingProject, onSetModelFavorite)
+        }, composerDrafts, creatingProject, onSetModelFavorite, composerAttachments)
         if (settingsOpen) {
             val density = LocalDensity.current
             val width = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp().value }

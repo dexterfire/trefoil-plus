@@ -8,6 +8,12 @@ class ComposerActionsTest {
     private val idle = ClientState(selectedThreadId = "t", canWrite = true, connection = ConnectionStatus.Connected)
     private val running = idle.copy(activeRunId = "run", canStop = true)
 
+    @Test fun attachmentOnlyMessageCanBeSentAndQueuesWhileRunning() {
+        assertEquals(ComposerButton(ComposerPrimary.Send, true), resolveComposerButton(idle, false, "", false, false, hasAttachments = true))
+        assertEquals(ComposerButton(ComposerPrimary.Send, true), resolveComposerButton(idle, true, "", false, false, hasAttachments = true))
+        assertEquals(ComposerButton(ComposerPrimary.Queue, true), resolveComposerButton(running.copy(canStop = true, canSteer = true), false, "", false, false, hasAttachments = true))
+    }
+
     @Test fun idleThreadSendsAndNeverStops() {
         assertEquals(ComposerButton(ComposerPrimary.Send, true), resolveComposerButton(idle, false, "hi", false, false))
         assertEquals(ComposerButton(ComposerPrimary.Send, false), resolveComposerButton(idle, false, " ", false, false))
