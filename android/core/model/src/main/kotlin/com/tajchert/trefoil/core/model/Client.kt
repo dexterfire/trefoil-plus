@@ -31,7 +31,7 @@ data class SavedEnvironment(val id: String, val name: String, val baseUrl: Strin
 @Serializable
 data class Project(val id: String, val title: String, val path: String = "")
 data class ThreadTarget(val environmentId: String, val threadId: String)
-enum class ThreadAction { Settle, Unsettle, Pin, Unpin, Rename, Snooze, Wake }
+enum class ThreadAction { Settle, Unsettle, Pin, Unpin, Rename, Snooze, Wake, Archive, Unarchive, Delete }
 data class SettlementUndo(val token: String, val target: ThreadTarget)
 /** [Serializable] for the encrypted on-device shell cache only (see [Project]); new fields need defaults. */
 @Serializable

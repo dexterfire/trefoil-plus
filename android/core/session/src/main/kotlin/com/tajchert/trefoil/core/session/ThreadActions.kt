@@ -33,6 +33,9 @@ internal fun threadActionCommand(target: ThreadTarget, action: ThreadAction, val
         ThreadAction.Rename -> "thread.metadata.update"
         ThreadAction.Snooze -> "thread.snooze"
         ThreadAction.Wake -> "thread.unsnooze"
+        ThreadAction.Archive -> "thread.archive"
+        ThreadAction.Unarchive -> "thread.unarchive"
+        ThreadAction.Delete -> "thread.delete"
     })
     when (action) {
         ThreadAction.Unsettle, ThreadAction.Wake -> put("reason", "user")

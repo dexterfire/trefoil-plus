@@ -47,6 +47,13 @@ class ProjectGroupingTest {
         assertEquals(listOf("b"), groups.map { it.key })
     }
 
+    @Test fun matchingEmptyProjectHasAHeadingInTheAllFilter() {
+        val groups = projectGroups(listOf(thread("t1", "b")), projects, otherOrder = ProjectOrder.Server,
+            emptyProjectIds = setOf("a"))
+        assertEquals(mapOf("a" to 0, "b" to 1), projectHeaderIndexes(groups, ThreadFilter.All))
+        assertTrue(projectHeaderIndexes(groups, ThreadFilter.Working).isEmpty())
+    }
+
     @Test fun threadsOfRemovedProjectsLandInTheOrphanBucket() {
         val groups = projectGroups(listOf(thread("t1", "a"), thread("gone", "deleted-project")), projects, otherOrder = ProjectOrder.Server)
         assertEquals(listOf("a", NoProjectKey), groups.map { it.key })

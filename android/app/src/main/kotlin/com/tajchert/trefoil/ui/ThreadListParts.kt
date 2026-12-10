@@ -233,12 +233,19 @@ internal fun ProjectHeader(
     onLongPress: () -> Unit,
     onTogglePin: () -> Unit = {},
     onNewThread: () -> Unit = {},
+    /** Renames the project on the server; [canManageProject] gates both mutations on a writable connection. */
+    onRenameProject: (String) -> Unit = {},
+    onDeleteProject: () -> Unit = {},
+    canManageProject: Boolean = true,
 ) {
     val c = Tf.colors
     val needsYou = group.needsYou > 0
     // A pinned project keeps its semantic marker for screen readers without a separate noisy star glyph.
     val interactive = remember { MutableInteractionSource() }
     var menu by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    var title by remember(group.title) { mutableStateOf(group.title) }
     // The project's own colour tints a thin leading edge and a soft card background, so neighbouring projects read apart.
     val accent = color?.let { if (Tf.colors.isDark) Color(it.darkInk) else Color(it.lightInk) } ?: c.accent
     val cardShape = RoundedCornerShape(14.dp)
@@ -298,9 +305,23 @@ internal fun ProjectHeader(
             TfIconButton(TfIcons.Plus, stringResource(R.string.new_thread_in_project, group.title), onNewThread, Modifier.size(40.dp), iconSize = 18.dp, tint = c.accent)
             Box {
                 TfIconButton(TfIcons.More, "Меню проекта", { menu = true }, Modifier.size(36.dp), iconSize = 16.dp, tint = c.muted)
-                ProjectMenu(open, pinned, menu, { menu = it }, onToggle, onTogglePin, onLongPress)
+                ProjectMenu(open, pinned, menu, { menu = it }, onToggle, onTogglePin, onLongPress,
+                    onRenameProject = { title = group.title; renameOpen = true }, onDeleteProject = { deleteOpen = true },
+                    manageEnabled = canManageProject)
             }
         }
+        if (renameOpen) AlertDialog(onDismissRequest = { renameOpen = false }, title = { Text(stringResource(R.string.project_rename_title)) },
+            text = { OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.project_rename_label)) }, singleLine = true) },
+            confirmButton = { TextButton(enabled = canManageProject && title.isNotBlank(), onClick = { renameOpen = false; onRenameProject(title) }) {
+                Text(stringResource(R.string.action_save))
+            } },
+            dismissButton = { TextButton(onClick = { renameOpen = false }) { Text(stringResource(R.string.cancel)) } })
+        if (deleteOpen) AlertDialog(onDismissRequest = { deleteOpen = false }, title = { Text(stringResource(R.string.project_delete_title)) },
+            text = { Text(stringResource(R.string.project_delete_body, group.title)) },
+            confirmButton = { TextButton(enabled = canManageProject, onClick = { deleteOpen = false; onDeleteProject() }) {
+                Text(stringResource(R.string.action_delete), color = c.red)
+            } },
+            dismissButton = { TextButton(onClick = { deleteOpen = false }) { Text(stringResource(R.string.cancel)) } })
         if (needsYou) {
             Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp).fillMaxWidth().height(2.dp)
                 .background(c.amber, RoundedCornerShape(1.dp)))
@@ -327,7 +348,11 @@ internal fun ProjectMenu(
     onToggle: () -> Unit,
     onTogglePin: () -> Unit,
     onAppearance: () -> Unit,
+    onRenameProject: () -> Unit = {},
+    onDeleteProject: () -> Unit = {},
+    manageEnabled: Boolean = true,
 ) {
+    val c = Tf.colors
     DropdownMenu(expanded, { onExpandedChange(false) }) {
         DropdownMenuItem(text = { Text(if (open) "Свернуть проект" else "Развернуть проект") },
             onClick = { onExpandedChange(false); onToggle() })
@@ -337,6 +362,14 @@ internal fun ProjectMenu(
         DropdownMenuItem(text = { Text("Иконка и цвет") },
             leadingIcon = { Icon(TfIcons.Edit, null, Modifier.size(18.dp)) },
             onClick = { onExpandedChange(false); onAppearance() })
+        HorizontalDivider()
+        // Both change the server's project row, so they wait for a writable, synchronized connection.
+        DropdownMenuItem(text = { Text(stringResource(R.string.project_menu_rename)) }, enabled = manageEnabled,
+            leadingIcon = { Icon(TfIcons.Edit, null, Modifier.size(18.dp)) },
+            onClick = { onExpandedChange(false); onRenameProject() })
+        DropdownMenuItem(text = { Text(stringResource(R.string.project_menu_delete)) }, enabled = manageEnabled,
+            leadingIcon = { Icon(TfIcons.Trash, null, Modifier.size(18.dp), tint = c.red) }, colors = MenuDefaults.itemColors(textColor = c.red),
+            onClick = { onExpandedChange(false); onDeleteProject() })
     }
 }
 

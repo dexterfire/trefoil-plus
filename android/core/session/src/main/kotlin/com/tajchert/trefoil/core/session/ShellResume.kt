@@ -145,6 +145,12 @@ internal class ShellResume(private val clockMillis: () -> Long = System::current
     /** Drops the cursor of [environmentId], or every cursor when null. */
     fun forget(environmentId: String?) { if (environmentId == null) cursors.clear() else cursors.remove(environmentId) }
 
+    /** An archive read changes the retained rows while leaving the active stream sequence intact. */
+    fun replaceRows(rows: ShellRows) {
+        val environmentId = activeEnvironmentId ?: return
+        cursors[environmentId]?.let { cursors[environmentId] = it.copy(rows = rows) }
+    }
+
     /** Records [item] after the client applied it to the active environment's rows, which are now [rows]. */
     fun applied(item: JsonObject, rows: ShellRows) {
         val environmentId = activeEnvironmentId ?: return
@@ -166,6 +172,6 @@ internal class ShellResume(private val clockMillis: () -> Long = System::current
             }
         }
         // Enrichment and markers keep the sequence; the rows they leave are still the cursor's.
-        cursors[environmentId]?.let { cursors[environmentId] = it.copy(rows = rows) }
+        replaceRows(rows)
     }
 }

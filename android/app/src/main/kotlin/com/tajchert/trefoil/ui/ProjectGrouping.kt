@@ -30,7 +30,8 @@ internal data class ProjectGroup(
 internal const val NoProjectTitle = "Без проекта"
 
 /**
- * Threads grouped by project, for the list's top level. Empty projects are dropped: a heading with no rows is noise.
+ * Threads grouped by project, for the list's top level. [emptyProjectIds] keeps matching project menus reachable
+ * when there are no active threads under those projects.
  *
  * Order: pinned projects first, each band ordered by its own rule ([pinnedOrder], [otherOrder]). The orphan bucket
  * always sorts last inside its band, so threads without a project never displace a real one.
@@ -43,6 +44,7 @@ internal fun projectGroups(
     otherOrder: ProjectOrder = ProjectOrder.Activity,
     threadOrder: ThreadOrder = ThreadOrder.Activity,
     now: Long = System.currentTimeMillis(),
+    emptyProjectIds: Set<String> = emptySet(),
 ): List<ProjectGroup> {
     // Archived threads keep their own folded row: they are put away, not part of any project's working set.
     val rows = threadListRows(threads).filter { !it.archived && it.archivedAt == null }
@@ -53,8 +55,8 @@ internal fun projectGroups(
         .fold(Long.MIN_VALUE) { latest, row -> maxOf(latest, threadActivityAnchor(row)) }
 
     fun group(key: String, project: Project?): ProjectGroup? {
-        val members = byProject[key] ?: return null
-        if (members.isEmpty()) return null
+        val members = byProject[key].orEmpty()
+        if (members.isEmpty() && (project == null || key !in emptyProjectIds)) return null
         val sorted = when (threadOrder) {
             ThreadOrder.Created -> members.sortedWith(
                 compareByDescending<ThreadSummary> { timestamp(it.createdAt) }.thenBy { it.id },

@@ -1,6 +1,11 @@
 # Trefoil direct T3 wire contract
 
 Pinned reference: T3 Code `46449b5379a0089f4ef3ce85bce10a1d28beb4cb`.
+
+Use the [official T3 Code repository](https://github.com/pingdotgg/t3code) and its [releases](https://github.com/pingdotgg/t3code/releases) to track current server contracts, protocol fixes and new capabilities. The pinned reference records the base contract. The following additions were verified against T3 Code 0.1.12 and 0.1.15.
+
+- Use `projects.mutate` for `project.update` and `project.delete`. It returns a `Project`, while `orchestration.dispatchCommand` returns a `{sequence}` receipt for thread commands.
+- Request `orchestration.getArchivedShellSnapshot` with `{}` after shell synchronization and refresh it when threads leave the active list or are mutated in the archive. The response carries archived rows in `threads`. Merge them by ID without advancing the live shell cursor.
 Sources: `packages/contracts/src/{environment,environmentHttp,auth,orchestrationV2,server,providerPolicy,modelSelection}.ts`, `packages/shared/src/remote.ts`, `apps/server/src/ws.ts`, installed Effect 4.1.2 `src/rpc/{RpcMessage,RpcSerialization}.ts`.
 
 1. Parse a direct pairing URL's fragment/query `token` (or `t3code:` wrapper `pairingUrl`). HTTPS is the default. Literal RFC1918 private IPv4 HTTP origins require explicit per-environment `allowInsecureHttp` consent; public HTTP and private-looking DNS hosts are rejected. Explicit loopback development URLs may use HTTP (`localhost`, `127.0.0.1`, `::1`); the emulator host address `10.0.2.2` requires the private-LAN consent like other RFC1918 addresses. No redirects are followed; bootstrap and bearer credentials cannot cross origins.

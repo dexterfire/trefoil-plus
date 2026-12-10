@@ -174,6 +174,31 @@ try {
   assert.ok(Array.isArray(rejected.cause) && rejected.cause.every(reason => reason._tag === 'Fail'), 'typed rejection is a Fail cause array');
   const resent = await rpc('orchestration.launchThread', { ...launch, commandId: 'wire-launch-2', threadId: 'wire-thread-2' });
   assert.equal(resent._tag, 'Success', 'a corrected resend may reuse the rejected ids');
+  const renamed = await rpc('projects.mutate', {
+    type: 'project.update', commandId: 'wire-rename', projectId: 'wire-project', title: 'Renamed project',
+  });
+  assert.equal(renamed._tag, 'Success', 'project rename');
+  assert.deepEqual([renamed.value.id, renamed.value.title], ['wire-project', 'Renamed project']);
+  const archive = await rpc('orchestration.dispatchCommand', {
+    type: 'thread.archive', commandId: 'wire-archive', threadId: 'wire-thread',
+  });
+  assert.equal(archive._tag, 'Success', 'thread archive');
+  const archived = await rpc('orchestration.getArchivedShellSnapshot', {});
+  assert.equal(archived._tag, 'Success', 'archive snapshot');
+  assert.deepEqual(archived.value.threads.map(thread => thread.id), ['wire-thread']);
+  const unarchived = await rpc('orchestration.dispatchCommand', {
+    type: 'thread.unarchive', commandId: 'wire-unarchive', threadId: 'wire-thread',
+  });
+  assert.equal(unarchived._tag, 'Success', 'thread unarchive');
+  const emptyArchive = await rpc('orchestration.getArchivedShellSnapshot', {});
+  assert.equal(emptyArchive._tag, 'Success');
+  assert.deepEqual(emptyArchive.value.threads, []);
+  const deleted = await rpc('projects.mutate', {
+    type: 'project.delete', commandId: 'wire-delete', projectId: 'wire-project', force: true,
+  });
+  assert.equal(deleted._tag, 'Success', 'project delete');
+  assert.equal(deleted.value.id, 'wire-project');
+  console.log('PASS: project rename/delete return Project; archive snapshot loads the archived thread; unarchive removes it.');
   console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection.`);
 } finally {
   socket?.close();

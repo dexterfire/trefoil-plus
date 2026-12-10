@@ -40,6 +40,7 @@ The guards are deliberate: text belongs in `values/strings.xml` plus `values-en/
 
 ## Product and safety constraints
 
+- All networking features must stay compatible with the current [T3 Code server](https://github.com/pingdotgg/t3code). For each network or protocol change, check the latest upstream release and current server contracts, review relevant fixes and new capabilities, update the protocol references and fixtures, and exercise the changed calls against an isolated server before publishing.
 - T3 projects, threads, and conversations are the product model; terminals are separate. Tolerate additive fields.
 - Never replay mutations after disconnect; reconcile unknown outcomes. Disable writes while disconnected or stale, and isolate failures by environment.
 - Never log tokens, pairing credentials, or conversation content. Persist tokens encrypted.

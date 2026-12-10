@@ -12,9 +12,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import com.tajchert.trefoil.R
 import com.tajchert.trefoil.core.model.*
 import com.tajchert.trefoil.core.session.canSnoozeThread
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -65,10 +67,15 @@ internal fun ThreadActionsDropdown(
         var rename by rememberSaveable { mutableStateOf(false) }
         var title by rememberSaveable(thread.title) { mutableStateOf(thread.title) }
         var snooze by rememberSaveable { mutableStateOf(false) }
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
         val clipboard = LocalClipboardManager.current
         val context = LocalContext.current
-        val writable = state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy && thread.deletedAt == null && !thread.archived && thread.archivedAt == null
-        val configured = writable && state.threadActionsConfigured
+        val c = Tf.colors
+        val archived = thread.archived || thread.archivedAt != null
+        // Archiving, deleting and unarchiving act on the archive itself, so an archived row is still writable for them.
+        val writable = state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy && thread.deletedAt == null
+        val active = writable && !archived
+        val configured = active && state.threadActionsConfigured
         fun close() = onExpandedChange(false)
         fun act(action: ThreadAction, value: String? = null) { close(); onAction(target, action, value) }
         DropdownMenu(expanded, { close() }, offset = offset) {
@@ -77,7 +84,7 @@ internal fun ThreadActionsDropdown(
                 DropdownMenuItem(text = { Text("Agents") }, leadingIcon = { Icon(TfIcons.Agents, null, Modifier.size(18.dp)) }, onClick = { close(); onOpenAgents() })
                 HorizontalDivider()
             }
-            DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") "Un-settle" else "Settle") }, enabled = writable,
+            DropdownMenuItem(text = { Text(if (thread.settledOverride == "settled") "Un-settle" else "Settle") }, enabled = active,
                 onClick = { act(if (thread.settledOverride == "settled") ThreadAction.Unsettle else ThreadAction.Settle) })
             DropdownMenuItem(text = { Text(if (thread.pinnedAt != null) "Unpin" else "Pin") }, enabled = configured,
                 onClick = { act(if (thread.pinnedAt != null) ThreadAction.Unpin else ThreadAction.Pin) })
@@ -86,9 +93,22 @@ internal fun ThreadActionsDropdown(
             DropdownMenuItem(text = { Text(if (sleeping) "Wake" else "Snooze…") }, enabled = configured && (sleeping || canSnoozeThread(thread)),
                 onClick = { if (sleeping) act(ThreadAction.Wake) else { close(); snooze = true } })
             HorizontalDivider()
+            // Archive keeps the conversation and its history; Delete asks first because it cannot be undone.
+            DropdownMenuItem(text = { Text(stringResource(if (archived) R.string.thread_action_unarchive else R.string.thread_action_archive)) }, enabled = writable,
+                leadingIcon = { Icon(if (archived) TfIcons.ArchiveRestore else TfIcons.Archive, null, Modifier.size(18.dp)) },
+                onClick = { act(if (archived) ThreadAction.Unarchive else ThreadAction.Archive) })
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, enabled = writable, colors = MenuDefaults.itemColors(textColor = c.red),
+                onClick = { close(); confirmDelete = true })
+            HorizontalDivider()
             DropdownMenuItem(text = { Text("Copy thread") }, onClick = { clipboard.setText(AnnotatedString(threadCopyReference(target))); close() })
             DropdownMenuItem(text = { Text("Copy thread ID") }, onClick = { clipboard.setText(AnnotatedString(target.threadId)); close() })
         }
+        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.thread_delete_title)) },
+            text = { Text(stringResource(R.string.thread_delete_body, thread.title)) },
+            confirmButton = { TextButton(enabled = writable, onClick = { confirmDelete = false; act(ThreadAction.Delete) }) {
+                Text(stringResource(R.string.action_delete), color = c.red)
+            } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } })
         if (rename) AlertDialog(onDismissRequest = { rename = false }, title = { Text("Rename thread") }, text = {
             OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true)
         }, confirmButton = { TextButton(enabled = writable && title.isNotBlank(), onClick = { rename = false; act(ThreadAction.Rename, title) }) { Text("Save") } },

@@ -35,6 +35,7 @@ class ClientIdleRegressionTest {
                         when (frame.string("tag")) {
                             "server.getConfig" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"providers":[]}}}""")
                             "orchestration.subscribeShell" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"kind":"snapshot","snapshot":{"projects":[],"threads":[]}},{"kind":"synchronized"}]}""")
+                            "orchestration.getArchivedShellSnapshot" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"snapshotSequence":0,"threads":[]}}}""")
                             "orchestration.subscribeThread" -> {
                                 stream.trySend(webSocket to id)
                                 webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"kind":"snapshot","projection":$projection},{"kind":"synchronized"}]}""")

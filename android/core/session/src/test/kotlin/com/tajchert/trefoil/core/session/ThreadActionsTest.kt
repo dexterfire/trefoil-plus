@@ -26,6 +26,11 @@ class ThreadActionsTest {
         assertEquals("thread.settle", threadActionCommand(target, ThreadAction.Settle, null, "c").string("type"))
         assertEquals("a0", threadActionCommand(target, ThreadAction.Pin, "a0", "c").string("orderKey"))
         assertEquals("2099-01-01T00:00:00Z", threadActionCommand(target, ThreadAction.Snooze, "2099-01-01T00:00:00Z", "c").string("snoozedUntil"))
+        assertEquals("thread.archive", threadActionCommand(target, ThreadAction.Archive, null, "c").string("type"))
+        assertEquals("thread.unarchive", threadActionCommand(target, ThreadAction.Unarchive, null, "c").string("type"))
+        assertEquals("thread.delete", threadActionCommand(target, ThreadAction.Delete, null, "c").string("type"))
+        // Delete is unconditional: the user confirmed it, so no `onlyIfUnused` guard is sent.
+        assertEquals(setOf("type", "commandId", "threadId"), threadActionCommand(target, ThreadAction.Delete, null, "c").keys)
     }
     @Test fun settlementUndoRestoresPinBeforeSnooze() {
         val row = ThreadSummary("row", "p", "T", pinnedAt = "now", pinOrderKey = "a0", snoozedUntil = "2099-01-01T00:00:00Z")

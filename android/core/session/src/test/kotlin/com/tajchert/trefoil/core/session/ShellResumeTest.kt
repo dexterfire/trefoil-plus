@@ -135,6 +135,7 @@ class ShellResumeTest {
         val shells = Channel<Triple<WebSocket, String, JsonObject>>(Channel.UNLIMITED)
         val acks = Channel<String>(Channel.UNLIMITED)
         val interrupts = Channel<String>(Channel.UNLIMITED)
+        private val shellIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         @Volatile var environmentId = "env"
         @Volatile var serverVersion: String? = "1.2.3"
         @Volatile var sessionDown = false
@@ -162,14 +163,22 @@ class ShellResumeTest {
                             val id = frame.string("id")
                             when (frame.string("_tag")) {
                                 "Ack" -> { acks.trySend(frame.string("requestId")); return }
-                                "Interrupt" -> { interrupts.trySend(frame.string("requestId")); return }
+                                "Interrupt" -> {
+                                    val requestId = frame.string("requestId")
+                                    if (shellIds.remove(requestId)) interrupts.trySend(requestId)
+                                    return
+                                }
                                 "Request" -> Unit
                                 else -> return
                             }
                             log.add(frame.string("tag"))
                             when (frame.string("tag")) {
                                 "server.getConfig" -> if (answerConfigs) answerConfig(webSocket to id) else heldConfigs.trySend(webSocket to id)
-                                "orchestration.subscribeShell" -> shells.trySend(Triple(webSocket, id, frame.obj("payload")))
+                                "orchestration.subscribeShell" -> {
+                                    shellIds.add(id)
+                                    shells.trySend(Triple(webSocket, id, frame.obj("payload")))
+                                }
+                                "orchestration.getArchivedShellSnapshot" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"snapshotSequence":0,"threads":[]}}}""")
                             }
                         }
                     })
@@ -731,12 +740,11 @@ class ShellResumeTest {
     @Test fun aCatchUpOrRefreshThatFailsBeforeItsMarkerKeepsTheLastCheckpoint() = runBlocking {
         Fixture().use { f ->
             val events = Channel<String>(Channel.UNLIMITED)
-            f.scope.launch(start = CoroutineStart.UNDISPATCHED) { f.client.shellCheckpointed.collect { events.trySend(it) } }
             f.loadAB()
             val checkpoint = f.client.shellCacheEntry("env", nowMillis = 1)!!
             assertEquals(12L, checkpoint.cursor?.sequence)
             f.client.disconnect()
-            while (events.tryReceive().isSuccess) {}
+            f.scope.launch(start = CoroutineStart.UNDISPATCHED) { f.client.shellCheckpointed.collect { events.trySend(it) } }
 
             val resumed = f.connect()
             assertEquals(12L, resumed.afterSequence)

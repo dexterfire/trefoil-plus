@@ -25,11 +25,11 @@ class ShellRefreshTest {
     private class Fixture(val server: MockWebServer, val client: T3Client, val scope: CoroutineScope, val requests: MutableList<Pair<String, String>>, val socket: () -> WebSocket?)
 
     /** [shell] answers the n-th `subscribeShell` (0-based) with its chunk values, or null to stay silent. */
-    private fun fixture(shell: (Int, String) -> String?): Fixture {
+    private fun fixture(archive: (() -> String)? = null, shell: (Int, String) -> String?): Fixture {
         val server = MockWebServer(); server.dispatcher = LinkStateTolerantQueue(); server.start()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val client = T3Client(scope, requestTimeoutMillis = 1_500)
-        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
         var ws: WebSocket? = null
         var shells = 0
         val listener = object : WebSocketListener() {
@@ -43,6 +43,15 @@ class ShellRefreshTest {
                 when (frame.string("tag")) {
                     "server.getConfig" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"providers":[]}}}""")
                     "orchestration.subscribeShell" -> shell(shells++, id)?.let { webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[$it]}""") }
+                    "orchestration.subscribeThread" -> webSocket.send("""{"_tag":"Chunk","requestId":"$id","values":[{"kind":"snapshot","projection":{"thread":{"id":"t"}}},{"kind":"synchronized"}]}""")
+                    "orchestration.getArchivedShellSnapshot" -> archive?.let {
+                        webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":${it()}}}""")
+                    }
+                    "projects.mutate" -> {
+                        val payload = frame.obj("payload")
+                        val project = """{"id":"${payload.string("projectId")}","title":"Renamed","workspaceRoot":"/tmp/p"}"""
+                        webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":$project}}""")
+                    }
                 }
             }
         }
@@ -167,6 +176,101 @@ class ShellRefreshTest {
             assertEquals("t", archived.threads.single().id)
             f.socket()!!.send("""{"_tag":"Chunk","requestId":"$shellId","values":[{"kind":"thread.removed","sequence":4,"location":"archive","threadId":"t"}]}""")
             withTimeout(5_000) { f.client.state.first { it.threads.isEmpty() } }
+        } finally { f.close() }
+    }
+
+    @Test fun deletingOpenThreadKeepsShellWritableWhenItsStreamEnds() = runBlocking<Unit> {
+        val f = fixture { _, _ -> "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}" }
+        try {
+            f.connect()
+            f.client.selectThread("t")
+            withTimeout(5_000) { f.client.state.first { it.selectedThreadId == "t" && it.canWrite } }
+            val threadId = f.requests.first { it.first == "orchestration.subscribeThread" }.second
+            val shellId = f.requests.first { it.first == "orchestration.subscribeShell" }.second
+
+            val deleted = async { f.client.threadAction(ThreadTarget("env-1", "t"), ThreadAction.Delete) }
+            val commandId = withTimeout(5_000) {
+                var request = f.requests.firstOrNull { it.first == "orchestration.dispatchCommand" }
+                while (request == null) {
+                    delay(10)
+                    request = f.requests.firstOrNull { it.first == "orchestration.dispatchCommand" }
+                }
+                request.second
+            }
+            assertTrue(f.requests.contains("Interrupt" to threadId))
+            val socket = f.socket()!!
+            socket.send("""{"_tag":"Exit","requestId":"$threadId","exit":{"_tag":"Failure","cause":[{"_tag":"Interrupt"}]}}""")
+            socket.send("""{"_tag":"Exit","requestId":"$commandId","exit":{"_tag":"Success","value":{"sequence":2}}}""")
+            socket.send("""{"_tag":"Chunk","requestId":"$shellId","values":[{"kind":"thread.removed","sequence":2,"location":"active","threadId":"t"}]}""")
+            deleted.await()
+
+            val state = withTimeout(5_000) { f.client.state.first { it.threads.isEmpty() } }
+            assertNull(state.selectedThreadId)
+            assertEquals(ConnectionStatus.Connected, state.connection)
+            assertTrue(state.canWriteThreads)
+        } finally { f.close() }
+    }
+
+    @Test fun projectWritesUseTheProjectRpcAndAcceptProjectResults() = runBlocking<Unit> {
+        val f = fixture { _, _ -> "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}" }
+        try {
+            f.connect()
+            f.client.renameProject("env-1", "p", "Renamed")
+            f.client.deleteProject("env-1", "p")
+            assertEquals(2, f.requests.count { it.first == "projects.mutate" })
+            assertTrue(f.requests.none { it.first == "orchestration.dispatchCommand" })
+            assertTrue(f.client.state.value.canWriteThreads)
+        } finally { f.close() }
+    }
+
+    @Test fun separateArchiveLoadsOnConnectAndAfterActiveRemoval() = runBlocking<Unit> {
+        val archived = java.util.concurrent.atomic.AtomicReference(listOf(row("completed").replace("\"t\"", "\"older\"")))
+        val f = fixture(archive = { """{"snapshotSequence":2,"threads":[${archived.get().joinToString(",")}]}""" }) { _, _ ->
+            "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}"
+        }
+        try {
+            f.connect()
+            withTimeout(5_000) { f.client.state.first { state -> state.threads.any { it.id == "older" && it.archived } } }
+            archived.set(archived.get() + row("completed"))
+            val shellId = f.requests.first { it.first == "orchestration.subscribeShell" }.second
+            f.socket()!!.send("""{"_tag":"Chunk","requestId":"$shellId","values":[{"kind":"thread.removed","sequence":2,"location":"active","threadId":"t"}]}""")
+            val state = withTimeout(5_000) { f.client.state.first { state -> state.threads.any { it.id == "t" && it.archived } } }
+            assertEquals(setOf("older", "t"), state.threads.map { it.id }.toSet())
+        } finally { f.close() }
+    }
+
+    @Test fun rejectedArchiveKeepsTheOpenThreadAndItsSubscription() = runBlocking<Unit> {
+        val f = fixture { _, _ -> "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}" }
+        try {
+            f.connect()
+            f.client.selectThread("t")
+            withTimeout(5_000) { f.client.state.first { it.canWrite } }
+            val threadSubscriptionId = f.requests.first { it.first == "orchestration.subscribeThread" }.second
+            val archive = async { runCatching { f.client.threadAction(ThreadTarget("env-1", "t"), ThreadAction.Archive) } }
+            val id = withTimeout(5_000) {
+                var request = f.requests.firstOrNull { it.first == "orchestration.dispatchCommand" }
+                while (request == null) {
+                    delay(10)
+                    request = f.requests.firstOrNull { it.first == "orchestration.dispatchCommand" }
+                }
+                request.second
+            }
+            f.socket()!!.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Thread has running delegated tasks"}}]}}""")
+            assertTrue(archive.await().isFailure)
+            assertEquals("t", f.client.state.value.selectedThreadId)
+            assertTrue(f.client.state.value.canWrite)
+            assertFalse(f.requests.contains("Interrupt" to threadSubscriptionId))
+        } finally { f.close() }
+    }
+
+    @Test fun projectDeletionFromAnotherEnvironmentDoesNotDispatch() = runBlocking<Unit> {
+        val f = fixture { _, _ -> "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}" }
+        try {
+            f.connect()
+            val error = runCatching { f.client.deleteProject("other-environment", "p") }.exceptionOrNull()
+            assertEquals("Machine changed; reopen the action", error?.message)
+            assertTrue(f.requests.none { it.first == "projects.mutate" || it.first == "orchestration.dispatchCommand" })
+            assertTrue(f.client.state.value.canWriteThreads)
         } finally { f.close() }
     }
 }

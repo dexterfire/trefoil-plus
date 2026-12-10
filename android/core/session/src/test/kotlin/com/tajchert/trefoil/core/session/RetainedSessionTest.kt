@@ -46,6 +46,7 @@ class RetainedSessionTest {
                             when (frame.string("tag")) {
                                 "server.getConfig" -> if (holdConfiguration) { configurations.trySend(webSocket to id); Unit } else webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"providers":[]}}}""")
                                 "orchestration.subscribeShell" -> { shellPayload = frame.obj("payload"); shells.trySend(webSocket to id) }
+                                "orchestration.getArchivedShellSnapshot" -> webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"snapshotSequence":0,"threads":[]}}}""")
                                 "orchestration.subscribeThread" -> { subscriptions.incrementAndGet(); threads.trySend(webSocket to id) }
                                 "orchestration.getTurnItem" -> itemReads.trySend(webSocket to frame)
                                 "subscribeServerConfig", "subscribeDiscoveredLocalServers" -> Unit

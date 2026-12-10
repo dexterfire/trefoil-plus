@@ -17,7 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.tajchert.trefoil.R
 import com.tajchert.trefoil.ui.shell.RegisterShortcut
 import com.tajchert.trefoil.ui.shell.ShortcutId
 import com.tajchert.trefoil.ui.adaptive.LocalCompactHeight
@@ -238,7 +240,7 @@ internal fun projectHeaderIndexes(
     val indexes = LinkedHashMap<String, Int>()
     groups.forEach { group ->
         val visible = group.visibleThreads(filter)
-        if (visible.isEmpty()) return@forEach
+        if (visible.isEmpty() && filter != ThreadFilter.All) return@forEach
         indexes[group.key] = index
         index += if (isOpen(group.key)) 1 + visible.size else 1
     }
@@ -267,7 +269,10 @@ internal fun ThreadList(
     onPreferencesChange: ((ListPreferences) -> ListPreferences) -> Unit = {},
     onEditProject: (String) -> Unit = {},
     onCreateInProject: (String) -> Unit = {},
+    onRenameProject: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteProject: (String, String) -> Unit = { _, _ -> },
 ) {
+    val environmentId = state.environment?.id
     var query by rememberSaveable(state.environment?.id) { mutableStateOf("") }
     var searching by rememberSaveable(state.environment?.id) { mutableStateOf(false) }
     // Ctrl+K / Ctrl+F: the Search button's state change, then the query field takes focus (an open field is just focused, not closed).
@@ -295,12 +300,13 @@ internal fun ThreadList(
     // Previews and screenshot tests freeze the clock (LocalFixedClock); live lists read the wall time and tick.
     val fixedNow = LocalFixedClock.current
     var now by remember { mutableLongStateOf(fixedNow ?: System.currentTimeMillis()) }
-    val groups = remember(filtered, state.projects, preferences.pinnedOrder, preferences.otherOrder, preferences.threadOrder, preferences.pinnedProjects, now) {
+    val groups = remember(filtered, query, state.projects, preferences.pinnedOrder, preferences.otherOrder, preferences.threadOrder, preferences.pinnedProjects, now) {
         projectGroups(
             threads = filtered, projects = state.projects,
             pinned = preferences.pinnedProjects,
             pinnedOrder = preferences.pinnedOrder, otherOrder = preferences.otherOrder, threadOrder = preferences.threadOrder,
             now = now,
+            emptyProjectIds = state.projects.filter { it.title.contains(query.trim(), ignoreCase = true) }.mapTo(mutableSetOf()) { it.id },
         )
     }
     val counts = remember(groups) { projectGroupsFilterCounts(groups) }
@@ -366,7 +372,19 @@ internal fun ThreadList(
         // The heading's row index, computed from the same rows the LazyColumn below builds: jumping must land on the
         // project's heading, so the scroll runs after the opening of the target has been composed.
         val draftsOpen = query.isNotBlank() || "Черновики" in defaultExpanded
-        val emptyRow = if (groups.isEmpty() && draftRows.isEmpty() && (loading || threadListShowsEmpty(state))) 1 else 0
+        // Archived rows keep their own fold, off by default: the active shelves stay the point of the list. Matching follows
+        // the active rows (title, preview, project, branch) and the order follows the Archived shelf.
+        val archivedRows = remember(filtered, filter) {
+            if (filter == ThreadFilter.All) {
+                filtered.filter { it.archived || it.archivedAt != null }
+                    .sortedWith(compareByDescending<ThreadSummary> { timestamp(it.updatedAt) }.thenBy { it.id })
+            } else emptyList()
+        }
+        val archiveSearch = query.isNotBlank()
+        var archiveOpen by rememberSaveable(environmentId, archiveSearch) { mutableStateOf(archiveSearch) }
+        val noVisibleRows = draftRows.isEmpty() && archivedRows.isEmpty() &&
+            groups.none { filter == ThreadFilter.All || it.visibleThreads(filter).isNotEmpty() }
+        val emptyRow = if (noVisibleRows && (loading || threadListShowsEmpty(state))) 1 else 0
         val draftRowsCount = if (draftRows.isEmpty()) 0 else 1 + if (draftsOpen) draftRows.size else 0
         val headerIndexes = remember(groups, filter, emptyRow, draftRowsCount, query, expandedProjects, expansionChosen) {
             projectHeaderIndexes(groups, filter, emptyRow + draftRowsCount, ::isOpen)
@@ -381,7 +399,7 @@ internal fun ThreadList(
         PullToRefreshBox(isRefreshing, onRefresh, Modifier.weight(1f).fillMaxWidth()) {
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomInset + if (railBeside) 24.dp else 96.dp)) {
-                if (groups.isEmpty() && draftRows.isEmpty()) {
+                if (noVisibleRows) {
                     if (loading) item(key = "loading") { ThreadListLoading() }
                     else if (threadListShowsEmpty(state)) item(key = "empty") {
                         ThreadListEmpty(searching = query.isNotBlank() || filter != ThreadFilter.All)
@@ -397,7 +415,7 @@ internal fun ThreadList(
                 }
                 groups.forEach { group ->
                     val visible = group.visibleThreads(filter)
-                    if (visible.isEmpty()) return@forEach
+                    if (visible.isEmpty() && filter != ThreadFilter.All) return@forEach
                     val open = isOpen(group.key)
                     val toggle = {
                         val current = if (expansionChosen) expandedProjects.toSet() else groups.mapTo(mutableSetOf()) { it.key }
@@ -406,7 +424,7 @@ internal fun ThreadList(
                         expansionChosen = true
                         onPreferencesChange { it.copy(expandedProjects = next, expansionChosen = true) }
                     }
-                    item(key = "project:${group.key}", contentType = "project") {
+                    item(key = "project:$environmentId:${group.key}", contentType = "project") {
                         ProjectHeader(
                             group = group, open = open,
                             icon = ProjectIcon.byId(preferences.projectIcons[group.key]),
@@ -421,9 +439,22 @@ internal fun ThreadList(
                                 }
                             },
                             onNewThread = { onCreateInProject(group.key) },
+                            onRenameProject = { title -> if (environmentId != null) onRenameProject(environmentId, group.key, title) },
+                            onDeleteProject = { if (environmentId != null) onDeleteProject(environmentId, group.key) },
+                            canManageProject = environmentId != null && group.project != null && state.canWriteThreads && state.connection == ConnectionStatus.Connected && !state.busy,
                         )
                     }
                     if (open) items(visible, key = { "thread:${group.key}:${it.id}" }, contentType = { "thread" }) { thread ->
+                        ThreadRow(state, thread, now, selected = thread.id == selectedId, onAction = onAction,
+                            replyDraft = composerDrafts.drafts[ComposerDraftKey.Reply(state.environment?.id.orEmpty(), thread.id)]?.takeIf { it.hasContent() }, density = preferences.density) { select(thread.id) }
+                    }
+                }
+                // Archived threads leave the shelves above, so this one fold is their only home; each row keeps its actions.
+                if (archivedRows.isNotEmpty()) {
+                    item(key = "shelf:archive", contentType = "shelf") {
+                        ShelfLabel(stringResource(R.string.archive_shelf), archivedRows.size, archiveOpen, dot = null) { archiveOpen = !archiveOpen }
+                    }
+                    if (archiveOpen) items(archivedRows, key = { "archived:${it.id}" }, contentType = { "thread" }) { thread ->
                         ThreadRow(state, thread, now, selected = thread.id == selectedId, onAction = onAction,
                             replyDraft = composerDrafts.drafts[ComposerDraftKey.Reply(state.environment?.id.orEmpty(), thread.id)]?.takeIf { it.hasContent() }, density = preferences.density) { select(thread.id) }
                     }

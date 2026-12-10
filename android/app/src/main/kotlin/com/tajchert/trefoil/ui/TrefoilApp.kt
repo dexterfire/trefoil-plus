@@ -153,6 +153,8 @@ fun TrefoilApp(
     fileDownloadUi: FileDownloadUi = FileDownloadUi(),
     sendFailed: Flow<Unit> = emptyFlow(),
     onThreadAction: (ThreadTarget, ThreadAction, String?) -> Unit = { _, _, _ -> },
+    onRenameProject: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteProject: (String, String) -> Unit = { _, _ -> },
     onUndoSettlement: (SettlementUndo) -> Unit = {},
     machineProbes: Map<String, MachineProbe> = emptyMap(),
     onStopSubagent: (String) -> Unit = {},
@@ -601,7 +603,9 @@ fun TrefoilApp(
                                 preferences = preferences.list,
                                 onPreferencesChange = { transform -> onPreferencesChange { it.copy(list = transform(it.list)) } },
                                 onEditProject = { id -> editingProject = id },
-                                onCreateInProject = { id -> creatingProject = id; creating = true })
+                                onCreateInProject = { id -> creatingProject = id; creating = true },
+                                onRenameProject = onRenameProject,
+                                onDeleteProject = onDeleteProject)
                         }
                     }
                 }

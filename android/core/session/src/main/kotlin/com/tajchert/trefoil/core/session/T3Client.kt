@@ -1074,6 +1074,7 @@ class T3Client(
         shellReplaying = afterSequence != null
     }
     private fun endShellStream(message: String) {
+        archiveRefreshJob?.cancel(); archiveRefreshJob = null; archiveRefreshWanted = false
         shellSubscription = null
         shellRefresh?.completeExceptionally(IllegalStateException(message)); shellRefresh = null; shellReplaying = false; shellFullWanted = false
     }
@@ -1160,8 +1161,64 @@ class T3Client(
     }
     /** Every shell stream starts unsynchronized: its rows become a checkpoint only from its own marker on. */
     private fun subscribeShellStream(afterSequence: Long?): String {
+        archiveRefreshJob?.cancel(); archiveRefreshJob = null; archiveRefreshWanted = false
         shellSynced = false
         return subscribe("orchestration.subscribeShell", shellSubscribeInput(afterSequence), ::shellItem)
+    }
+
+    private var archiveRefreshJob: Job? = null
+    private var archiveRefreshWanted = false
+
+    /** The live shell only streams active rows on T3 0.1.12. Conflate archive reads for this shell subscription. */
+    private fun refreshArchive() {
+        val subscription = shellSubscription ?: return
+        if (!shellSynced) return
+        archiveRefreshWanted = true
+        if (archiveRefreshJob != null) return
+        val epoch = generation
+        archiveRefreshJob = scope.launch(start = CoroutineStart.LAZY) {
+            while (true) {
+                synchronized(lifecycleLock) {
+                    if (epoch != generation || shellSubscription != subscription) return@launch
+                    archiveRefreshWanted = false
+                }
+                val snapshot = try {
+                    rpc("orchestration.getArchivedShellSnapshot", JsonObject(emptyMap()), epoch,
+                        guard = { shellSubscription == subscription }) as? JsonObject
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // This read is optional for older servers that include archived rows in the shell.
+                    null
+                }
+                synchronized(lifecycleLock) {
+                    if (epoch != generation || shellSubscription != subscription) return@launch
+                    // A change during the read can make its response stale. Read again before replacing the archive.
+                    if (!archiveRefreshWanted) {
+                        (snapshot?.get("threads") as? JsonArray)?.let { applyArchiveSnapshot(it) }
+                        archiveRefreshJob = null
+                        return@launch
+                    }
+                }
+            }
+        }
+        archiveRefreshJob?.start()
+    }
+
+    private fun applyArchiveSnapshot(rows: JsonArray) {
+        val current = state.value
+        val (archived, active) = current.threads.partition { it.archived || it.archivedAt != null }
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        val next = active + rows.filterIsInstance<JsonObject>()
+            .map { threadSummary(it, archived = true) }
+            .filter { it.id !in activeIds }
+            .distinctBy { it.id }
+        if (next == current.threads) return
+        if (archived.any { it.id == current.selectedThreadId } && next.none { it.id == current.selectedThreadId }) clearThreadSelection()
+        update { it.copy(threads = next) }
+        // The archive response has its own sequence. Only live shell items advance the resume cursor.
+        shellResume.replaceRows(ShellRows(state.value.projects, next))
+        checkpointShell(marker = false)
     }
     /**
      * Records the shown rows and cursor as the environment's checkpoint ([shellCacheEntry]) and emits
@@ -1199,19 +1256,45 @@ class T3Client(
                     update { current -> current.copy(projects = current.projects.filterNot { p -> projects.any { it.id == p.id } } + projects) }
                 } else {
                     // An authoritative snapshot: from here on an empty list means "no threads", not "loading".
-                    update { it.copy(projects = projects, threads = snapshot.objects("threads").map { threadSummary(it) } + snapshot.objects("archivedThreads").map { threadSummary(it, archived = true) }, shellLoaded = true) }
+                    val active = snapshot.objects("threads").map { threadSummary(it) }
+                    val embeddedArchive = snapshot.objects("archivedThreads").map { threadSummary(it, archived = true) }
+                    val activeIds = active.mapTo(HashSet()) { it.id }
+                    update {
+                        val cachedArchive = it.threads.filter { row -> row.archived || row.archivedAt != null }
+                        val archived = (embeddedArchive + cachedArchive).filter { row -> row.id !in activeIds }.distinctBy { row -> row.id }
+                        it.copy(projects = projects, threads = active + archived, shellLoaded = true)
+                    }
                 }
             }
             "project.updated" -> { val value = project(item.obj("project")); update { it.copy(projects = it.projects.filterNot { p -> p.id == value.id } + value) } }
-            "project.removed" -> update { it.copy(projects = it.projects.filterNot { p -> p.id == item.string("projectId") }) }
-            "thread.updated" -> { val value = threadSummary(item.obj("thread"), archived = item.string("location") == "archive"); update { it.copy(threads = it.threads.filterNot { t -> t.id == value.id } + value) } }
+            // Force-deleting a project takes its threads with it; drop any row the server has not removed yet.
+            "project.removed" -> {
+                val removed = item.string("projectId")
+                val selected = state.value.selectedThreadId
+                if (state.value.threads.any { it.id == selected && it.projectId == removed }) clearThreadSelection()
+                update { it.copy(projects = it.projects.filterNot { p -> p.id == removed }, threads = it.threads.filterNot { t -> t.projectId == removed }) }
+                refreshArchive()
+            }
+            "thread.updated" -> {
+                val value = threadSummary(item.obj("thread"), archived = item.string("location") == "archive")
+                val previous = state.value.threads.firstOrNull { it.id == value.id }
+                update { it.copy(threads = it.threads.filterNot { t -> t.id == value.id } + value) }
+                if (value.archived || previous?.archived == true || previous?.archivedAt != null) refreshArchive()
+            }
             // Archive moves send `thread.removed` for the old location; it must not drop the row now in the other one.
             "thread.removed" -> {
                 val archived = when (item.string("location")) { "archive" -> true; "active" -> false; else -> null }
-                update { it.copy(threads = it.threads.filterNot { t -> t.id == item.string("threadId") && (archived == null || (t.archived || t.archivedAt != null) == archived) }) }
+                val removed = item.string("threadId")
+                val row = state.value.threads.firstOrNull { it.id == removed }
+                if (row != null && (archived == null || (row.archived || row.archivedAt != null) == archived)) {
+                    if (state.value.selectedThreadId == removed) clearThreadSelection()
+                    update { it.copy(threads = it.threads.filterNot { t -> t.id == removed }) }
+                }
+                refreshArchive()
             }
             "synchronized" -> {
                 shellReady = true; shellSynced = true; writable()
+                refreshArchive()
                 shellRefresh?.complete(Unit); shellRefresh = null; shellReplaying = false
                 shellLive()
                 deferredThread?.let { id ->
@@ -2122,24 +2205,67 @@ class T3Client(
             check(generation == expectedEpoch) { "Connection changed; action cancelled" }
             requireThreadWrite()
             check(state.value.environment?.id == target.environmentId) { "Machine changed; reopen the action" }
-            val row = state.value.threads.firstOrNull { it.id == target.threadId && it.deletedAt == null && !it.archived && it.archivedAt == null } ?: error("Thread is unavailable")
+            // Archived rows are reachable for the actions that act on the archive itself, and cannot be settled or snoozed.
+            val archivedRow = state.value.threads.firstOrNull { it.id == target.threadId && it.deletedAt == null }
+            val row = archivedRow?.takeIf { action in setOf(ThreadAction.Unarchive, ThreadAction.Delete, ThreadAction.Rename) || (!it.archived && it.archivedAt == null) }
+                ?: error("Thread is unavailable")
             if (action in setOf(ThreadAction.Pin, ThreadAction.Unpin, ThreadAction.Snooze, ThreadAction.Wake)) check(state.value.threadActionsConfigured) { "Server configuration is unavailable" }
             if (action == ThreadAction.Snooze && !restoring) check(canSnoozeThread(row)) { "Respond to pending requests or wait for the turn to start before snoozing" }
             val actionValue = if (action == ThreadAction.Pin && !restoring && value == null) pinOrderKeyBefore(state.value.threads.filter { it.pinnedAt != null }.mapNotNull { it.pinOrderKey }.minOrNull()) else value
+            // Deleting the open conversation releases its subscription here, before the server can end it:
+            // an Exit for a stream this client already dropped must not fail the whole session.
+            if (action == ThreadAction.Delete && state.value.selectedThreadId == target.threadId) clearThreadSelection()
             val command = threadActionCommand(target, action, actionValue, UUID.randomUUID().toString())
             undoPlan = null
             update { it.copy(settlementUndo = null) }
             Triple(generation, row, command)
         }
-        mutation(epoch, "thread action") { rpc("orchestration.dispatchCommand", payload, epoch) }
+        mutation(epoch, "thread action") { requireReceipt(rpc("orchestration.dispatchCommand", payload, epoch)) }
         synchronized(lifecycleLock) {
-            if (epoch == generation && action == ThreadAction.Settle) {
+            if (epoch != generation) return@synchronized
+            if (action == ThreadAction.Archive && state.value.selectedThreadId == target.threadId) clearThreadSelection()
+            if (action == ThreadAction.Archive || action == ThreadAction.Unarchive || row.archived || row.archivedAt != null) refreshArchive()
+            if (action == ThreadAction.Settle) {
                 val undo = SettlementUndo(UUID.randomUUID().toString(), target)
                 undoPlan = Triple(undo, epoch, settlementUndoSteps(row))
                 update { it.copy(settlementUndo = undo) }
             }
         }
     }
+
+    private val projectActionMutex = Mutex()
+    /**
+     * T3 `EnvironmentCommands.updateProject`/`deleteProject`: one command, sent once, serialized with itself. The project
+     * must still be listed and the shell writable, so a stale screen fails before anything is sent. A rejection leaves the
+     * session connected; an uncertain outcome disables writes until reconnect reconciles it, as for any mutation.
+     * [dropsProject] closes the selected thread first when it belongs to the project being removed, so the server ending
+     * that thread's stream cannot fail the session after a successful delete.
+     */
+    private suspend fun projectAction(environmentId: String, projectId: String, dropsProject: Boolean = false, build: (commandId: String) -> JsonObject): Unit = mutating {
+        val requestedEpoch = synchronized(lifecycleLock) { requireThreadWrite(); generation }
+        projectActionMutex.withLock {
+            val (epoch, payload) = synchronized(lifecycleLock) {
+                check(generation == requestedEpoch) { "Connection changed; action cancelled" }
+                requireThreadWrite()
+                check(state.value.environment?.id == environmentId) { "Machine changed; reopen the action" }
+                check(state.value.projects.any { it.id == projectId }) { "Project is unavailable" }
+                if (dropsProject && state.value.threads.firstOrNull { it.id == state.value.selectedThreadId }?.projectId == projectId) clearThreadSelection()
+                generation to build(UUID.randomUUID().toString())
+            }
+            mutation(epoch, "project") {
+                val result = rpc("projects.mutate", payload, epoch) as? JsonObject
+                if (result?.string("id") != projectId || result.string("title").isBlank()) throw MalformedReceipt()
+            }
+        }
+    }
+    /** Sends `project.update {title}`; the shell republishes the project with the new name. */
+    suspend fun renameProject(environmentId: String, projectId: String, title: String) {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Enter a project name" }
+        projectAction(environmentId, projectId) { commandId -> projectUpdateCommand(projectId, trimmed, commandId) }
+    }
+    /** Sends `project.delete {force: true}`: the server removes the project and its threads after the user confirmed. */
+    suspend fun deleteProject(environmentId: String, projectId: String) = projectAction(environmentId, projectId, dropsProject = true) { commandId -> projectDeleteCommand(projectId, commandId) }
 
     suspend fun undoSettlement(undo: SettlementUndo): Unit = mutating { threadActionMutex.withLock {
         val plan = synchronized(lifecycleLock) {

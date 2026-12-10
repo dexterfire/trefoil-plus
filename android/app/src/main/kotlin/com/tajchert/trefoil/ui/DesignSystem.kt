@@ -128,6 +128,10 @@ object TfIcons {
     val Edit by lazy { strokeIcon("edit", "M4 20h4L19 9l-4-4L4 16z") }
     /** Stacked lines: settled / archive shelf. */
     val Settled by lazy { strokeIcon("settled", "M4 7h16M6 12h12M9 17h6") }
+    /** A lidded box: send the thread to the archive. */
+    val Archive by lazy { strokeIcon("archive", "M3 6h18v4H3z", "M5 10v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9", "M10 14h4") }
+    /** The same box with an up arrow: restore the thread from the archive. */
+    val ArchiveRestore by lazy { strokeIcon("archiveRestore", "M5 10v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9", "M3 6h18v4H3z", "M12 19v-5M9.5 16.5L12 14l2.5 2.5") }
     val Link by lazy { strokeIcon("link", "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1") }
     val Scan by lazy { strokeIcon("scan", "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8") }
     /** Small desktop box (Mac mini style). */

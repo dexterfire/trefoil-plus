@@ -317,6 +317,8 @@ class MainActivity : ComponentActivity() {
                 onResumeQueue = model::resumeQueue,
                 onStopSubagent = model::stopSubagent,
                 onThreadAction = model::threadAction,
+                onRenameProject = model::renameProject,
+                onDeleteProject = model::deleteProject,
                 isRefreshing = refreshing,
                 onRefresh = model::refresh,
                 composerDrafts = composerDraftUi,
