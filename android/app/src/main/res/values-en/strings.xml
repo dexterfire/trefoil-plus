@@ -381,4 +381,9 @@
     <string name="settings_theme_preview_light">light half</string>
     <string name="settings_window_width">Window width</string>
     <string name="settings_reset">Reset</string>
+    <string name="composer_file_search_progress">Searching project files…</string>
+    <string name="composer_file_search_empty">No matching project files</string>
+    <string name="composer_file_search_failed">Could not search files. Check the connection and project file access.</string>
+    <string name="composer_catalog_progress">Loading commands and skills…</string>
+    <string name="composer_catalog_failed">Could not load commands and skills</string>
 </resources>

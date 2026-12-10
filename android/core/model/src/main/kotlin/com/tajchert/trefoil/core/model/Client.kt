@@ -145,6 +145,7 @@ data class ProviderInstance(
     val slashCommands: List<ProviderSlashCommand> = emptyList(),
     /** Server `ServerProvider.skills`, in wire order: what the composer offers after a `$`. */
     val skills: List<ProviderSkill> = emptyList(),
+    val composerWorkspaces: Map<String, ProviderComposerCatalog> = emptyMap(),
 )
 
 /** One `/command` a provider offers. [name] is inserted after the slash; [inputHint] is the server's own usage hint. */
@@ -321,6 +322,8 @@ data class ClientState(
     val previewTunnelDisabled: Boolean = false,
     /** Port forwards of the live connection, ordered by start. Cleared on disconnect and environment switch. */
     val portForwards: List<PortForward> = emptyList(),
+    /** Worktree reported by the selected projection. A root thread uses its project's workspace. */
+    val selectedWorktreePath: String? = null,
 )
 
 private val ACTIVE_RUN_STATUSES = setOf("preparing", "starting", "running", "waiting")
@@ -402,6 +405,10 @@ interface TrefoilClient {
     suspend fun loadActivity(itemId: String) { error("Activity details are unavailable") }
     /** Streams a signed asset into caller-owned storage; failures may leave partial bytes. */
     suspend fun downloadFile(reference: RemoteFileReference, output: java.io.OutputStream, environmentId: String, threadId: String, onProgress: (FileDownloadProgress) -> Unit = {}): DownloadedFile { error("File downloads are unavailable") }
+    /** Refreshes slash commands and skills for [target]. True if the server is still discovering commands. */
+    suspend fun refreshComposerCatalog(target: ComposerTarget): Boolean = false
+    /** Searches the environment's index of paths in the target checkout. */
+    suspend fun searchComposerPaths(target: ComposerTarget, query: String): List<WorkspaceEntry> = emptyList()
     suspend fun sendMessage(text: String)
     /**
      * Sends [text] to the selected thread. While it works, [FollowUpMode.Queue] sends `queue_after_active` and

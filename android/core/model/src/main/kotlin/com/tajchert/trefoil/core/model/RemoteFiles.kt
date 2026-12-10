@@ -3,6 +3,9 @@
  */
 package com.tajchert.trefoil.core.model
 
+import java.net.URI
+import java.net.URLDecoder
+
 /** Host paths are resolved only by the authenticated environment's asset service. */
 data class RemoteFileReference(
     val path: String? = null,
@@ -28,10 +31,21 @@ private fun identityPart(value: String?): String = "${value.orEmpty().length}:${
 data class FileDownloadProgress(val bytesDownloaded: Long, val totalBytes: Long?)
 data class DownloadedFile(val fileName: String, val mimeType: String, val sizeBytes: Long)
 
-/** Conservative file-shaped absolute paths: directories and shortened or executable expressions fail. */
+private val drivePath = Regex("^/?[A-Za-z]:[/\\\\]")
+private val pathCandidate = Regex("(?<![^\\s(\\[])(?:file:/|[A-Za-z]:[/\\\\]|/)[^\\s`<>\\\"']+", RegexOption.IGNORE_CASE)
+
+/** Local file URIs and Windows drive paths are sent in the environment's absolute path form. */
 private fun absoluteFile(value: String): String? {
-    val path = value.trim().replace(Regex(":\\d+(?::\\d+)?$"), "")
-    if (path.length !in 2..1024 || !path.startsWith('/') || path.startsWith("//") || path.endsWith('/')) return null
+    val trimmed = value.trim()
+    val localPath = if (trimmed.startsWith("file:", ignoreCase = true)) {
+        runCatching { URI(trimmed) }.getOrNull()
+            ?.takeIf { it.rawAuthority == null && it.rawQuery == null }?.path ?: return null
+    } else trimmed
+    val withoutLine = localPath.replace(Regex(":\\d+(?::\\d+)?$"), "")
+    val windows = drivePath.containsMatchIn(withoutLine)
+    val path = if (windows) withoutLine.removePrefix("/").replace('\\', '/') else withoutLine
+    if (path.length !in 2..1024 || !(windows || path.startsWith('/')) || path.startsWith("//") || path.endsWith('/')) return null
+    if (windows && ':' in path.drop(2)) return null
     if (path.any { it.isISOControl() || it in "`$*?<>|;{}\\\"" }) return null
     if (path.split('/').any { it in setOf("..", ".", "...", "…") }) return null
     val name = path.substringAfterLast('/')
@@ -62,15 +76,17 @@ fun ConversationMessage.remoteFiles(): List<RemoteFileReference> {
     val outsideFences = String(visible)
     Regex("\\[[^\\]\\n]*]\\(\\s*(?:<([^>\\n]+)>|([^\\s)]+))(?:\\s+[\"'][^\\n]*?[\"'])?\\s*\\)").findAll(outsideFences).forEach { match ->
         val raw = match.groups[1]?.value ?: match.groups[2]?.value.orEmpty()
-        val decoded = try { java.net.URLDecoder.decode(raw.replace("+", "%2B"), Charsets.UTF_8) } catch (_: Exception) { "" }
-        absoluteFile(decoded.substringBefore('#'))?.let { candidates += match.range.first to it }
+        val destination = if (raw.startsWith("file:", ignoreCase = true)) raw else runCatching {
+            URLDecoder.decode(raw.substringBefore('#').replace("+", "%2B"), Charsets.UTF_8)
+        }.getOrDefault("")
+        absoluteFile(destination)?.let { candidates += match.range.first to it }
         mask(match.range.first, match.range.last + 1)
     }
     Regex("`+[^`\\n]*`+").findAll(String(visible)).forEach { match ->
         absoluteFile(match.value.trim('`'))?.let { candidates += match.range.first to it }
         mask(match.range.first, match.range.last + 1)
     }
-    Regex("(?<![^\\s(\\[])\\/[^\\s`<>\\\"']+").findAll(String(visible)).forEach { match ->
+    pathCandidate.findAll(String(visible)).forEach { match ->
         absoluteFile(match.value.trimEnd('.', ',', '!', ')', ']'))?.let { candidates += match.range.first to it }
     }
     return (attachments + candidates.sortedBy { it.first }.map { (_, path) -> RemoteFileReference(path = path, fileName = path.substringAfterLast('/')) }).distinctBy { it.identity }

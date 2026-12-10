@@ -612,54 +612,28 @@ internal fun ConversationComposer(
         if (draft == null && (state.queuedMessages.isNotEmpty() || state.queueHeld)) QueuedMessagesStrip(state, canWriteNow && !queueBusy, onCancelQueued, onSteerQueued, onResumeQueue)
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = c.s1, contentColor = c.text, border = BorderStroke(1.dp, c.line)) {
             Column {
-                // `/` commands and `$` skills: the word at the caret decides, so a path or a price never opens the list.
-                val token = composerToken(value.text, value.selection.start)
-                val suggestions = composerSuggestions(state, token)
-                // Escape closes the list for the word it was open on; typing on (a new token) reopens it, as does any other word.
-                var dismissed by remember { mutableStateOf<ComposerToken?>(null) }
-                val popover = token != null && token != dismissed && suggestions.isNotEmpty()
-                val highlight = remember(token) { mutableIntStateOf(0) }
-                fun pickSuggestion(picked: ComposerSuggestion) {
-                    val open = token ?: return
-                    dismissed = null
-                    highlight.intValue = 0
-                    val (next, at) = applyComposerSuggestion(value.text, open, picked.name)
-                    edited(TextFieldValue(next, TextRange(at)))
-                }
-                // While the list is open the arrows move the highlight, Enter writes the highlighted name into the draft
-                // (never sends) and Escape closes. The handler sits before the Enter-sends one in the modifier chain,
-                // so an open list always wins over the field's own Enter handling.
-                val popoverKeys = if (!popover) Modifier else Modifier.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) false
-                    else when (event.key) {
-                        Key.DirectionDown -> { highlight.intValue = (highlight.intValue + 1).coerceIn(0, suggestions.size - 1); true }
-                        Key.DirectionUp -> { highlight.intValue = (highlight.intValue - 1).coerceIn(0, suggestions.size - 1); true }
-                        Key.Enter, Key.NumPadEnter -> { pickSuggestion(suggestions[highlight.intValue.coerceIn(suggestions.indices)]); true }
-                        Key.Escape -> { dismissed = token; true }
-                        else -> false
-                    }
-                }
-                if (popover) ComposerSuggestionsRow(suggestions, highlight.intValue.coerceIn(suggestions.indices), ::pickSuggestion)
-                if (attachments.isNotEmpty()) ComposerAttachmentChips(attachments, enabled = !waiting && !uploading, onRemoveAttachment)
-                BasicTextField(
-                    value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
-                    modifier = popoverKeys.then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
-                        // The size animation is only for the hint wrapping onto a second line; typed text must grow the field as before.
-                        // It clips, so it wraps the field's padding, which has the room the 28dp accept pill overflows a line into.
-                        .then(if (text.isEmpty() && !reducedMotion) Modifier.animateContentSize(tween(180)) else Modifier)
-                        .fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 10.dp else 14.dp, bottom = 2.dp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (text.isEmpty()) Text(composerPlaceholder(state, draft != null), Modifier.graphicsLayer { alpha = placeholderAlpha }.then(if (ghostOn) Modifier.clearAndSetSemantics {} else Modifier),
-                                style = MaterialTheme.typography.bodyLarge, color = c.muted)
-                            PromptSuggestionPresence(ghostOn, reducedMotion) {
-                                hint.display?.let { PromptSuggestionGhost(it, promptSuggestionMaxLines(compactHeight), ::acceptSuggestion, ::dismissSuggestion, offset = { dragX }) }
+                ComposerAutocomplete(state, state.composerTarget(draft?.projectId, draft?.model?.instanceId), value, ::edited) { popoverKeys ->
+                    if (attachments.isNotEmpty()) ComposerAttachmentChips(attachments, enabled = !waiting && !uploading, onRemoveAttachment)
+                    BasicTextField(
+                        value = value, onValueChange = ::edited, maxLines = if (compactHeight) 2 else 6,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColor), cursorBrush = SolidColor(c.accent),
+                        modifier = popoverKeys.then(suggestionKeys).then(enterKeys).then(suggestionSwipe).focusRequester(focus)
+                            // The size animation is only for the hint wrapping onto a second line; typed text must grow the field as before.
+                            // It clips, so it wraps the field's padding, which has the room the 28dp accept pill overflows a line into.
+                            .then(if (text.isEmpty() && !reducedMotion) Modifier.animateContentSize(tween(180)) else Modifier)
+                            .fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 10.dp else 14.dp, bottom = 2.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (text.isEmpty()) Text(composerPlaceholder(state, draft != null), Modifier.graphicsLayer { alpha = placeholderAlpha }.then(if (ghostOn) Modifier.clearAndSetSemantics {} else Modifier),
+                                    style = MaterialTheme.typography.bodyLarge, color = c.muted)
+                                PromptSuggestionPresence(ghostOn, reducedMotion) {
+                                    hint.display?.let { PromptSuggestionGhost(it, promptSuggestionMaxLines(compactHeight), ::acceptSuggestion, ::dismissSuggestion, offset = { dragX }) }
+                                }
+                                Box(Modifier.padding(start = fieldIndent)) { inner() }
                             }
-                            Box(Modifier.padding(start = fieldIndent)) { inner() }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
                 // Wide pane: the 48dp button and pill targets are paid for out of this row's own top and bottom padding, so the composer keeps its height.
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = if (layout.wide) 2.dp else 4.dp, bottom = if (layout.wide) 4.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (onPickFiles != null) TfIconPill(TfIcons.Attach, onPickFiles,
@@ -687,26 +661,6 @@ internal fun ComposerAttachmentChips(attachments: List<ChatAttachment>, enabled:
                     Text(attachment.name, style = TrefoilType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     TfIconButton(TfIcons.Close, stringResource(R.string.remove_attachment, attachment.name), { remove(attachment) },
                         Modifier.size(28.dp), enabled = enabled, iconSize = 14.dp, tint = c.muted)
-                }
-            }
-        }
-    }
-}
-
-/** The `/` and `$` rows above the field: a name and what the server says it does. A tap or Enter writes the name into the draft. */
-@Composable
-private fun ComposerSuggestionsRow(suggestions: List<ComposerSuggestion>, highlight: Int, onPick: (ComposerSuggestion) -> Unit) {
-    val c = Tf.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp).testTag("composer-suggestions"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        suggestions.forEachIndexed { index, suggestion ->
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (index == highlight) c.s3 else c.s2).clickable { onPick(suggestion) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(suggestion.label, style = TrefoilType.meta, color = c.text, maxLines = 1)
-                suggestion.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                    Text(detail, Modifier.weight(1f), style = TrefoilType.meta, color = c.muted, maxLines = 1)
                 }
             }
         }

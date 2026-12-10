@@ -11,31 +11,41 @@ private fun JsonObject.optionalText(key: String): String? = string(key).takeIf {
 private fun JsonObject.ordinal(): Int? = (get("ordinal") as? JsonPrimitive)?.intOrNull
 
 internal fun providerInstances(config: JsonObject): List<ProviderInstance> = config.objects("providers").map { provider ->
+    val catalog = provider.composerCatalog()
     ProviderInstance(
         instanceId = provider.string("instanceId"), driver = provider.string("driver"),
         displayName = provider.optionalText("displayName"), accentColor = provider.optionalText("accentColor"),
         enabled = (provider["enabled"] as? JsonPrimitive)?.booleanOrNull != false,
         usageLimits = (provider["usageLimits"] as? JsonObject)?.let(::providerUsageLimits),
-        slashCommands = provider.entries("slashCommands").mapNotNull { command ->
-            val name = command.optionalText("name")?.removePrefix("/")?.trim().orEmpty()
-            if (name.isEmpty()) null else ProviderSlashCommand(
-                name = name, description = command.optionalText("description"),
-                inputHint = (command["input"] as? JsonObject)?.optionalText("hint"),
-            )
-        }.distinctBy { it.name },
-        skills = provider.entries("skills").mapNotNull { skill ->
-            val name = skill.optionalText("name")?.trim().orEmpty()
-            if (name.isEmpty()) null else ProviderSkill(
-                name = name,
-                label = skill.optionalText("displayName") ?: skill.optionalText("shortDescription") ?: name,
-                description = skill.optionalText("description") ?: skill.optionalText("shortDescription"),
-                // `enabled: false` hides a skill the server disabled; `userInvocable: false` keeps it for the agent only.
-                invocable = (skill["enabled"] as? JsonPrimitive)?.booleanOrNull != false &&
-                    (skill["userInvocable"] as? JsonPrimitive)?.booleanOrNull != false,
-            )
-        }.distinctBy { it.name },
+        slashCommands = catalog.slashCommands,
+        skills = catalog.skills,
+        composerWorkspaces = provider.entries("workspaceSnapshots").mapNotNull { snapshot ->
+            snapshot.optionalText("cwd")?.let { it to snapshot.composerCatalog() }
+        }.toMap(),
     )
 }
+
+private fun JsonObject.composerCatalog() = ProviderComposerCatalog(
+    slashCommands = entries("slashCommands").mapNotNull { command ->
+        val name = command.optionalText("name")?.removePrefix("/")?.trim().orEmpty()
+        if (name.isEmpty()) null else ProviderSlashCommand(
+            name = name, description = command.optionalText("description"),
+            inputHint = (command["input"] as? JsonObject)?.optionalText("hint"),
+        )
+    }.distinctBy { it.name },
+    skills = entries("skills").mapNotNull { skill ->
+        val name = skill.optionalText("name")?.trim().orEmpty()
+        if (name.isEmpty()) null else ProviderSkill(
+            name = name,
+            label = skill.optionalText("displayName") ?: skill.optionalText("shortDescription") ?: name,
+            description = skill.optionalText("description") ?: skill.optionalText("shortDescription"),
+            // `enabled: false` hides a skill the server disabled; `userInvocable: false` keeps it for the agent only.
+            invocable = (skill["enabled"] as? JsonPrimitive)?.booleanOrNull != false &&
+                (skill["userInvocable"] as? JsonPrimitive)?.booleanOrNull != false,
+        )
+    }.distinctBy { it.name },
+    slashCommandsPending = (get("slashCommandsPending") as? JsonPrimitive)?.booleanOrNull == true,
+)
 
 /** The object entries of [key]; a missing key, or anything else, reads as none. */
 private fun JsonObject.entries(key: String): List<JsonObject> =

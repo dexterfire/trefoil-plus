@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import com.tajchert.trefoil.ui.shell.keyboardShortcutGroups
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tajchert.trefoil.widget.*
@@ -35,6 +36,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import com.tajchert.trefoil.ui.ComposerDraftUi
+import com.tajchert.trefoil.ui.ComposerLookup
+import com.tajchert.trefoil.ui.LocalComposerLookup
 import com.tajchert.trefoil.ui.PromptSuggestionUi
 import com.tajchert.trefoil.ui.TrefoilApp
 import com.tajchert.trefoil.notifications.AgentAlertNotifier
@@ -281,8 +284,9 @@ class MainActivity : ComponentActivity() {
             }
             val dismissedSuggestions by model.dismissedPromptSuggestions.collectAsStateWithLifecycle()
             val promptSuggestionUi = remember(dismissedSuggestions) { PromptSuggestionUi(dismissedSuggestions, model::dismissPromptSuggestion) }
+            val composerLookup = remember(model) { ComposerLookup(model::refreshComposerCatalog, model::searchComposerPaths) }
             val preferences by model.preferences.state.collectAsStateWithLifecycle()
-            ProvideWindowFold { TrefoilApp(
+            ProvideWindowFold { CompositionLocalProvider(LocalComposerLookup provides composerLookup) { TrefoilApp(
                 preferences = preferences,
                 onPreferencesChange = model.preferences::update,
                 onThreadShown = model::setThreadShown,
@@ -371,7 +375,7 @@ class MainActivity : ComponentActivity() {
                 onKeepConnectedChange = ::onKeepConnectedChange,
                 agentNotifications = agentNotifications,
                 onAgentNotificationsChange = ::onAgentNotificationsChange,
-            ) }
+            ) } }
         }
     }
 }

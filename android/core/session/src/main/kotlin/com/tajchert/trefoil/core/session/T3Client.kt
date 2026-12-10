@@ -1024,7 +1024,7 @@ class T3Client(
         }
         syncPromptSuggestion()
     }
-    private fun showEmptySelection(threadId: String?) = update { it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false) }
+    private fun showEmptySelection(threadId: String?) = update { it.copy(selectedThreadId = threadId, messages = emptyList(), requests = emptyList(), activities = emptyList(), runs = emptyList(), attempts = emptyList(), subagents = emptyList(), backgroundWork = emptyList(), queuedMessages = emptyList(), queueHeld = false, canSteer = false, canStop = false, activeRunId = null, canWrite = false, selectedRuntimeMode = null, selectedModel = null, selectedModelOptions = emptyMap(), selectedProviderLocked = false, selectedWorktreePath = null) }
     /** Drops the selection of a thread the synchronized shell no longer lists, without touching the connection. Caller holds [lifecycleLock]. */
     private fun clearThreadSelection() {
         threadSubscription?.let { streams.remove(it); runCatching { send(EffectRpc.signal("Interrupt", it)) } }
@@ -1268,6 +1268,7 @@ class T3Client(
             canSteer = live && canSteer(value, promotion, items), canStop = live && canStopThread(active, background, agents),
             selectedRuntimeMode = RuntimeMode.fromWire(thread.string("runtimeMode")),
             selectedModel = selectedModel(thread["modelSelection"] as? JsonObject, it.models),
+            selectedWorktreePath = thread.string("worktreePath").takeIf { path -> path.isNotBlank() },
             selectedModelOptions = modelOptionValues(thread.obj("modelSelection")["options"]),
             selectedProviderLocked = providerLocked(value)) }
         reconcilePendingModelSelections(threadId)
@@ -1574,6 +1575,68 @@ class T3Client(
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { throw IllegalStateException(if (current()) "File download failed. The file may be unavailable or access may have been denied." else "Connection or selected thread changed; download cancelled") }
     }
+    override suspend fun refreshComposerCatalog(target: ComposerTarget): Boolean {
+        val instanceId = target.instanceId ?: return false
+        val payload = buildJsonObject {
+            put("instanceId", instanceId)
+            put("cwd", target.cwd)
+            put("workspaceSnapshotsOnDemand", true)
+        }
+        return composerRead(target, "server.refreshProviders", payload) { response ->
+            val incoming = providerInstances(response).firstOrNull { it.instanceId == instanceId } ?: return@composerRead false
+            val catalog = incoming.composerWorkspaces[target.cwd]
+            update { current -> current.copy(providers = current.providers.map { provider ->
+                when {
+                    provider.instanceId != instanceId -> provider
+                    catalog != null -> provider.copy(composerWorkspaces = provider.composerWorkspaces + (target.cwd to catalog))
+                    // Older servers return the provider catalog without workspace snapshots.
+                    else -> provider.copy(slashCommands = incoming.slashCommands.ifEmpty { provider.slashCommands },
+                        skills = incoming.skills.ifEmpty { provider.skills })
+                }
+            }) }
+            catalog?.slashCommandsPending == true
+        }
+    }
+
+    override suspend fun searchComposerPaths(target: ComposerTarget, query: String): List<WorkspaceEntry> {
+        require(query.length <= 256 && query.none { it.isISOControl() }) { "Invalid file query" }
+        val limit = 8
+        val payload = buildJsonObject { put("cwd", target.cwd); put("query", query.trim()); put("limit", limit) }
+        return composerRead(target, "projects.searchEntries", payload) { reply ->
+            reply.objects("entries").mapNotNull { entry ->
+                val path = entry.string("path").replace('\\', '/')
+                if (path.length !in 1..2048 || path.any { it.isISOControl() } || ':' in path.substringBefore('/') ||
+                    path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return@mapNotNull null
+                when (entry.string("kind")) {
+                    "file" -> WorkspaceEntry(path, directory = false)
+                    "directory" -> WorkspaceEntry(path, directory = true)
+                    else -> null
+                }
+            }.distinctBy { it.path }.take(limit)
+        }
+    }
+
+    private suspend fun <T> composerRead(target: ComposerTarget, tag: String, payload: JsonObject, read: (JsonObject) -> T): T {
+        fun matches(): Boolean {
+            val state = state.value
+            return shellReady && state.connection == ConnectionStatus.Connected &&
+                (if (target.threadId == null) state.composerTarget(target.projectId, target.instanceId)
+                else state.composerTarget().takeIf { projection.obj("thread").string("id") == target.threadId }) == target
+        }
+        val (epoch, selection) = synchronized(lifecycleLock) {
+            check(matches()) { "Composer context changed" }
+            generation to threadGeneration
+        }
+        fun current() = synchronized(lifecycleLock) {
+            epoch == generation && (target.threadId == null || selection == threadGeneration) && matches()
+        }
+        val reply = rpc(tag, payload, epoch, ::current).jsonObject
+        return synchronized(lifecycleLock) {
+            check(current()) { "Composer context changed" }
+            read(reply)
+        }
+    }
+
     private fun requireWrite() { check(state.value.canWrite) { "Wait for a fresh connection before writing" } }
     /**
      * Every thread event marks the projection stale until its refetch lands, which is routine while an
@@ -1636,12 +1699,15 @@ class T3Client(
     /** T3 requires creation provenance on every `message.dispatch`; the server stamps `createdBy` itself. */
     private fun JsonObjectBuilder.provenance() { put("createdBy", "user"); put("creationSource", CREATION_SOURCE) }
     /**
-     * T3 `composerContext`: every `$name` in [text] that names an invocable skill of a known provider rides along with the
+     * T3 `composerContext`: every `$name` in [text] that names an invocable skill of the composer provider rides along with the
      * dispatch, so the server loads that skill's instructions for this turn. Null when nothing matches, which keeps the
      * wire identical for ordinary messages. Limits: 200 records and 16 MB per message, contextIds unique within it.
      */
-    private fun skillContext(text: String): JsonObject? {
-        val skills = state.value.providers.flatMap { it.skills }.filter { it.invocable }
+    private fun skillContext(text: String, projectId: String? = null, instanceId: String? = null): JsonObject? {
+        val state = state.value
+        val target = state.composerTarget(projectId, instanceId)
+        val skills = state.composerProviders(target, instanceId ?: target?.instanceId ?: state.selectedModel?.instanceId)
+            .flatMap { it.skills }.filter { it.invocable && it.name.length <= 255 }
         if (skills.isEmpty()) return null
         val matched = SKILL_REFERENCE.findAll(text).map { it.groupValues[1] }.distinct()
             .mapNotNull { name -> skills.firstOrNull { it.name == name } }.take(200).toList() // wire limit: 200 records per message
@@ -1651,7 +1717,7 @@ class T3Client(
             put("records", buildJsonArray {
                 matched.forEachIndexed { index, skill ->
                     add(buildJsonObject {
-                        put("contextId", "skill-$index-${skill.name}"); put("label", skill.label)
+                        put("version", 1); put("contextId", "skill-$index"); put("label", skill.label.take(200))
                         put("kind", "skill"); put("name", skill.name)
                     })
                 }
@@ -1853,7 +1919,7 @@ class T3Client(
                 put("workspaceStrategy", buildJsonObject { put("type", "root") })
                 put("initialMessage", buildJsonObject {
                     put("messageId", initialMessageId(draft.commandId)); put("text", firstMessage); put("attachments", refs)
-                    skillContext(firstMessage)?.let { put("context", it) }
+                    skillContext(firstMessage, draft.projectId, model.instanceId)?.let { put("context", it) }
                 })
             }
         }

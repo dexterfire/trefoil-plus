@@ -4,6 +4,7 @@ import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ProviderInstance
 import com.tajchert.trefoil.core.model.ProviderSkill
 import com.tajchert.trefoil.core.model.ProviderSlashCommand
+import com.tajchert.trefoil.core.model.WorkspaceEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,7 +40,29 @@ class ComposerSuggestionsTest {
         composerSuggestions(state, composerToken(text, caret))
 
     @Test fun aSlashOffersEveryCommandOnce() {
-        assertEquals(listOf("/code-review", "/compact", "/review"), suggestions("/").map { it.label })
+        assertEquals(listOf("/code-review", "/compact", "/review"), suggestions("/").filter { it.kind == ComposerSuggestionKind.Command }.map { it.label })
+    }
+
+    @Test fun aSlashCanFindAndInsertAnInvocableSkill() {
+        val text = "please /skill:front"
+        val token = composerToken(text, text.length)!!
+        val skill = composerSuggestions(state, token).single()
+        assertEquals("/skill:frontend-design", skill.label)
+        assertEquals("please \$frontend-design ", applyComposerSuggestion(text, token, skill).first)
+    }
+
+    @Test fun anAtSignQueriesWorkspacePathsAtTheCaret() {
+        val text = "inspect @app/ресурс"
+        assertEquals(ComposerToken(8, text.length, '@', "app/ресурс"), composerToken(text, text.length))
+        assertNull(composerToken("mail@example.test", 17))
+    }
+
+    @Test fun pickingAPathEscapesSpacesAndPunctuationInTheWorkspaceLink() {
+        val text = "inspect @app/rep"
+        val path = pathSuggestion(WorkspaceEntry("app/его report (new).pdf", directory = false))
+        val (edited, caret) = applyComposerSuggestion(text, composerToken(text, text.length)!!, path)
+        assertEquals("inspect [его report (new).pdf](app/%D0%B5%D0%B3%D0%BE%20report%20%28new%29.pdf) ", edited)
+        assertEquals(edited.length, caret)
     }
 
     @Test fun theTypedPrefixNarrowsAndSortsFirst() {
@@ -88,11 +111,12 @@ class ComposerSuggestionsTest {
     @Test fun aPickReplacesTheTokenAndLeavesTheCaretAfterIt() {
         val text = "please /re and then"
         val token = composerToken(text, 10)!!
-        val (next, caret) = applyComposerSuggestion(text, token, "review")
+        val (next, caret) = applyComposerSuggestion(text, token, composerSuggestions(state, token).first())
         assertEquals("please /review  and then", next)
         assertEquals(15, caret)
         // A skill is written the same way, with its own sigil kept.
-        val (withSkill, skillCaret) = applyComposerSuggestion("\$front", composerToken("\$front", 6)!!, "frontend-design")
+        val skillToken = composerToken("\$front", 6)!!
+        val (withSkill, skillCaret) = applyComposerSuggestion("\$front", skillToken, composerSuggestions(state, skillToken).single())
         assertEquals("\$frontend-design ", withSkill)
         assertEquals(withSkill.length, skillCaret)
     }

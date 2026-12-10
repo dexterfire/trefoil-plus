@@ -32,6 +32,20 @@ Stop is offered only while writable, for app-owned agents and Claude-native agen
 
 `orchestration.subscribePromptSuggestion` `{threadId}` streams `null` or `{runId, text}` (`OrchestrationV2PromptSuggestion`, unpersisted): the provider's predicted next message for the run that produced it. The method and the server setting `promptSuggestionsEnabled` are newer than this pin and optional. Only a JSON `true` in `server.getConfig` or `subscribeServerConfig` settings (snapshot or `settingsUpdated`) enables it; older servers omit the setting, so `true` also proves the method exists. The client subscribes the selected thread only, after that thread's own subscription is live and while the setting stays true; it interrupts the stream on thread switch, deselect, disconnect and when the setting turns false or the `subscribeServerConfig` stream ends (the setting then counts as off). The suggestion is never part of retained or cached state. A malformed item counts as `null`; the stream's end or rejection clears the suggestion, never fails the session and is not retried for that thread. The composer offers it only while its run is the thread's latest completed run (T3 `offeredPromptSuggestion` over the shell row's `latestRunId`, `latestRunStartedAt` and `status`, skipping a run cancelled before it started once the detail shows it), never auto-sends it, and the text is never logged or stored.
 
+## Composer autocomplete
+
+`/` and `$` use the selected provider's `workspaceSnapshots` catalog for the
+composer checkout, falling back to the provider catalog. The optional lookup
+`server.refreshProviders` takes `instanceId`, `cwd` and
+`workspaceSnapshotsOnDemand: true`. Selecting `/skill:name` inserts `$name`.
+Invocable skills in outgoing text use `context.records` with `version: 1` on
+both the context and its records.
+
+`@` searches the selected thread's worktree or the draft project's root with
+`projects.searchEntries { cwd, query, limit: 8 }`. The selected path is inserted
+as a workspace-relative Markdown link. Both lookups are scoped to the live
+environment and composer checkout.
+
 ## SSH transport (0.2.0 source)
 
 SSH is a transport wrapper around the same V2 HTTP/Effect RPC protocol. Native

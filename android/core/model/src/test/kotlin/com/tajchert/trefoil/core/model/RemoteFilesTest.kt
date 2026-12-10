@@ -31,6 +31,18 @@ class RemoteFilesTest {
         assertTrue(ConversationMessage("m", "assistant", text).remoteFiles().isEmpty())
         assertTrue(ConversationMessage("m", "user", "/tmp/result.apk").remoteFiles().isEmpty())
     }
+    @Test fun windowsMarkdownRoutesKeepTheDriveAndDecodeLocalFileUris() {
+        val message = ConversationMessage("m", "assistant", """
+            [APK](/E:/MyApps/Trefoil/android/app-debug.apk:12)
+            `E:\MyApps\Trefoil\android\app-debug.apk`
+            [Report](file:///E:/MyApps/build/my%20report.pdf)
+            Or E:\MyApps\build\other.zip.
+            [Remote](file://other/E:/MyApps/build/private.zip)
+        """.trimIndent())
+        val files = message.remoteFiles()
+        assertEquals(listOf("E:/MyApps/Trefoil/android/app-debug.apk", "E:/MyApps/build/my report.pdf", "E:/MyApps/build/other.zip"), files.map { it.path })
+        assertEquals(listOf("app-debug.apk", "my report.pdf", "other.zip"), files.map { it.fileName })
+    }
     @Test fun structuredAttachmentsRemainAvailableForAllRoles() {
         val attachment = RemoteFileReference(attachmentId = "a.apk", fileName = "app.apk", mimeType = "application/vnd.android.package-archive", sizeBytes = 42)
         assertEquals(listOf(attachment), ConversationMessage("m", "user", "", attachments = listOf(attachment)).remoteFiles())

@@ -21,7 +21,9 @@ policy applies again. The signed GET sends no bearer token or cookies and refuse
 redirects. Transfer limit is 512 MiB, timeout 10 minutes; truncated responses fail.
 
 Assistant prose absolute paths, inline file paths and Markdown file destinations
-produce cards after streaming ends. Commands, fenced/indented code, directories,
+produce cards after streaming ends. Windows drive paths and local `file:` URIs
+use the host's absolute path form (for example, `/E:/build/app.apk` becomes
+`E:/build/app.apk`). Commands, fenced/indented code, directories,
 relative paths and ambiguous expressions are omitted. Structured attachment
 metadata is preserved for all message roles. Artifact messages stay outside
 successful-work folds. No upload support is implied.

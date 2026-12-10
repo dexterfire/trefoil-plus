@@ -383,4 +383,9 @@
     <string name="settings_theme_preview_light">светлая половина</string>
     <string name="settings_window_width">Ширина окна</string>
     <string name="settings_reset">Сбросить</string>
+    <string name="composer_file_search_progress">Ищем файлы проекта…</string>
+    <string name="composer_file_search_empty">Файлы проекта не найдены</string>
+    <string name="composer_file_search_failed">Не удалось найти файлы. Проверьте подключение и доступ к файлам проекта.</string>
+    <string name="composer_catalog_progress">Загружаем команды и скиллы…</string>
+    <string name="composer_catalog_failed">Не удалось загрузить команды и скиллы</string>
 </resources>

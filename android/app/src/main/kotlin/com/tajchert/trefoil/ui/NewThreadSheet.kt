@@ -269,6 +269,10 @@ internal fun NewThreadSheetContent(
     // The field edits a TextFieldValue that follows the prompt (as the message box does), so the key handler can see an IME composition.
     var promptEdit by remember { mutableStateOf(TextFieldValue(prompt, TextRange(prompt.length))) }
     val promptValue = if (promptEdit.text == prompt) promptEdit else TextFieldValue(prompt, TextRange(prompt.length))
+    fun editPrompt(value: TextFieldValue) {
+        promptEdit = value
+        if (value.text != prompt) { prompt = value.text; touched = true; persist(text = value.text) }
+    }
 
     val activity = remember(state.threads) { projectActivity(state.threads) }
     val ordered = remember(state.projects, activity) { projectsByRecentActivity(state.projects, activity) }
@@ -349,16 +353,18 @@ internal fun NewThreadSheetContent(
 
     val editor: @Composable (Dp, Boolean) -> Unit = { top, collapsesPicker ->
         Column(Modifier.padding(top = top).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.s1).border(1.dp, c.line, RoundedCornerShape(24.dp))) {
-            TextField(
-                promptValue, { promptEdit = it; if (it.text != prompt) { prompt = it.text; touched = true; persist(text = it.text) } }, Modifier.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && selectedProject != null) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && loaded,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
-                placeholder = { Text("What should the agent do?", fontSize = 17.sp, lineHeight = 24.sp) },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
-                    cursorColor = c.accent, focusedPlaceholderColor = c.muted, unfocusedPlaceholderColor = c.muted,
-                ),
-            )
+            ComposerAutocomplete(state, selectedProject?.let { state.composerTarget(it.id, model?.instanceId) }, promptValue, ::editPrompt) { keys ->
+                TextField(
+                    promptValue, ::editPrompt, keys.fillMaxWidth().heightIn(min = 140.dp).onFocusChanged { if (it.isFocused && collapsesPicker && selectedProject != null) collapsePicker() }, minLines = 5, maxLines = 10, enabled = !state.busy && loaded,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 24.sp),
+                    placeholder = { Text("What should the agent do?", fontSize = 17.sp, lineHeight = 24.sp) },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+                        cursorColor = c.accent, focusedPlaceholderColor = c.muted, unfocusedPlaceholderColor = c.muted,
+                    ),
+                )
+            }
             if (attachments.isNotEmpty() && attachmentKey != null) {
                 ComposerAttachmentChips(attachments, enabled = !uploading) { composerAttachments?.remove?.invoke(attachmentKey, it) }
             }

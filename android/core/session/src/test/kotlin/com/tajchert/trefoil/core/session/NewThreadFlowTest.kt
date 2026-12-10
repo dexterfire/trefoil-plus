@@ -109,6 +109,54 @@ class NewThreadFlowTest {
     assertTrue(f.client.state.value.canWrite)
   }
 
+  @Test fun skillContextRecordsCarryTheirOwnVersion() = withServer(custom = { ws, id, tag, _ ->
+    if (tag != "server.getConfig") false else {
+      ws.send(success(id, """{"providers":[{"instanceId":"codex","driver":"codex","skills":[{"name":"frontend-design","displayName":"Frontend"}]}]}"""))
+      true
+    }
+  }) { f ->
+    f.client.openExisting()
+    f.client.sendMessage("Use \$frontend-design")
+    val context = f.payloads("orchestration.dispatchCommand").single().obj("context")
+    assertEquals(1, context["version"]?.jsonPrimitive?.int)
+    val skill = context.objects("records").single()
+    assertEquals("frontend-design", skill.string("name"))
+    assertEquals(1, skill["version"]?.jsonPrimitive?.int)
+  }
+
+  @Test fun composerLookupsUseTheSelectedWorktreeAndScopeSkillContext() = withServer(
+    projections = mapOf("t" to existingThread.replace("\"id\":\"t\"", "\"id\":\"t\",\"worktreePath\":\"E:/worktree\"")),
+    custom = { ws, id, tag, _ ->
+      when (tag) {
+        "server.refreshProviders" -> ws.send(success(id, """{"providers":[{"instanceId":"codex","driver":"codex","workspaceSnapshots":[{"cwd":"E:/worktree","slashCommands":[{"name":"compile"}],"skills":[{"name":"worktree-build"}]}]}]}"""))
+        "projects.searchEntries" -> ws.send(success(id, """{"entries":[{"path":"app/src/main.kt","kind":"file"},{"path":"app/src","kind":"directory"},{"path":"../wrong.kt","kind":"file"}],"truncated":false}"""))
+        else -> false
+      }
+    },
+  ) { f ->
+    f.client.openExisting()
+    val target = f.client.state.value.composerTarget()!!
+    assertEquals("E:/worktree", target.cwd)
+    assertEquals("codex", target.instanceId)
+    f.client.refreshComposerCatalog(target)
+    assertEquals("compile", f.client.state.value.composerProviders(target).single().slashCommands.single().name)
+    assertEquals(target.cwd, f.payloads("server.refreshProviders").single().string("cwd"))
+
+    val entries = f.client.searchComposerPaths(target, "src")
+    assertEquals(listOf(WorkspaceEntry("app/src/main.kt", false), WorkspaceEntry("app/src", true)), entries)
+    val query = f.payloads("projects.searchEntries").single()
+    assertEquals(target.cwd, query.string("cwd"))
+    assertEquals("src", query.string("query"))
+    assertTrue(runCatching { f.client.searchComposerPaths(target.copy(cwd = "/wrong"), "src") }.isFailure)
+    assertEquals(1, f.payloads("projects.searchEntries").size)
+
+    f.client.sendMessage("\$worktree-build")
+    val context = f.payloads("orchestration.dispatchCommand").single().obj("context")
+    assertEquals("worktree-build", context.objects("records").single().string("name"))
+    f.client.launchThread(ThreadDraft("p", ModelOption("codex", "gpt-5")), "\$worktree-build")
+    assertFalse("A new root thread cannot use a different worktree's catalog", "context" in f.payloads("orchestration.launchThread").single().obj("initialMessage"))
+  }
+
   /** A definite rejection changed nothing: report it and keep the session (and writes) alive. */
   @Test fun serverRejectionIsReportedWithoutFailingTheSession() = withServer(custom = { ws, id, tag, _ ->
     if (tag == "orchestration.dispatchCommand") { ws.send(dieExit(id, "createdBy")); true } else false

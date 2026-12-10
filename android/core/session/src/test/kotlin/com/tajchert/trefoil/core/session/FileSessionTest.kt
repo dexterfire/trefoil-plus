@@ -104,6 +104,19 @@ class FileSessionTest {
             assertFalse("disposition" in resources[1])
         }
     }
+
+    @Test fun windowsApkCardMintsTheNormalizedDrivePathAndStreamsItsBytes() = runBlocking {
+        Fixture().use { f ->
+            f.connect()
+            val reference = ConversationMessage("message", "assistant", "[APK](/E:/fixture/app.apk)").remoteFiles().single()
+            val output = ByteArrayOutputStream()
+            f.client.downloadFile(reference, output, "e", "t")
+            assertEquals("apk-bytes", output.toString())
+            val frames = generateSequence { f.calls.tryReceive().getOrNull() }.toList()
+            val resource = frames.single { it.string("tag") == "assets.createUrl" }.obj("payload").obj("resource")
+            assertEquals("E:/fixture/app.apk", resource.string("path"))
+        }
+    }
     @Test fun toolImageThreadSwitchRejectsLateSignedUrl() = runBlocking {
         Fixture().use { f ->
             f.connect(); f.holdAsset = true

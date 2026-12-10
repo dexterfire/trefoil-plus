@@ -1,15 +1,17 @@
 package com.tajchert.trefoil.ui
 
 import com.tajchert.trefoil.core.model.ClientState
+import com.tajchert.trefoil.core.model.ComposerTarget
+import com.tajchert.trefoil.core.model.WorkspaceEntry
+import com.tajchert.trefoil.core.model.composerProviders
+import com.tajchert.trefoil.core.model.workspaceFileLink
 
-/** What the composer offers after a `/` (a server slash command) or a `$` (a skill) at the caret. */
-internal enum class ComposerSuggestionKind { Command, Skill }
+internal enum class ComposerSuggestionKind { Command, Skill, Path }
 
 internal data class ComposerSuggestion(
     val kind: ComposerSuggestionKind,
-    /** The name inserted after the sigil, without it. */
+    /** The server command, skill name or workspace-relative path. */
     val name: String,
-    /** What the row shows: the name with its sigil. */
     val label: String,
     val detail: String?,
 )
@@ -33,47 +35,51 @@ internal fun composerToken(text: String, caret: Int): ComposerToken? {
     val token = text.substring(start, at)
     if (token.isEmpty()) return null
     val sigil = token[0]
-    if (sigil != '/' && sigil != '$') return null
     val query = token.substring(1)
-    if (!NAME_CHARS.matches(query)) return null
+    val valid = when (sigil) {
+        '@' -> query.length <= 256 && query.none { it.isISOControl() }
+        '/' -> NAME_CHARS.matches(query)
+        '$' -> NAME_CHARS.matches(query) && query.firstOrNull()?.isDigit() != true
+        else -> false
+    }
+    if (!valid) return null
     return ComposerToken(start, at, sigil, query)
 }
 
 /**
- * The rows for [token], taken from the providers the environment reports. Commands come from the server's
- * `slashCommands`, skills from its `skills` and only those the user may invoke; both are deduplicated by name, because two
- * providers may offer the same one and the first is the one the server will resolve. Names starting with the typed prefix
- * sort first, so `/re` puts `review` above `code-review`.
+ * T3's slash picker lists provider commands and invocable skills in the editor's checkout. `$` searches skills directly.
  */
-internal fun composerSuggestions(state: ClientState, token: ComposerToken?, limit: Int = 8): List<ComposerSuggestion> {
-    if (token == null) return emptyList()
+internal fun composerSuggestions(state: ClientState, token: ComposerToken?, target: ComposerTarget? = null, limit: Int = 8): List<ComposerSuggestion> {
+    if (token == null || token.sigil == '@') return emptyList()
+    val slash = token.sigil == '/'
     val query = token.query.lowercase()
-    val all = if (token.sigil == '/') {
-        state.providers.flatMap { provider ->
-            provider.slashCommands.map { command ->
-                val suggestion = ComposerSuggestion(ComposerSuggestionKind.Command, command.name, "/" + command.name, command.description ?: command.inputHint)
-                suggestion to suggestion.name.lowercase()
-            }
-        }
-    } else {
-        // T3's composerSkillSearch: a skill matches its name, displayName, shortDescription and description, case-insensitively;
-        // the projection folds displayName and shortDescription into `label` and both short fields into `description`.
-        state.providers.flatMap { provider ->
-            provider.skills.filter { it.invocable }.map { skill ->
-                val suggestion = ComposerSuggestion(ComposerSuggestionKind.Skill, skill.name, "$" + skill.name, skill.description)
-                suggestion to listOfNotNull(skill.name, skill.label, skill.description).joinToString("\n").lowercase()
-            }
-        }
+    val skillQuery = if (slash) query.removePrefix("skill:") else query
+    val providers = state.composerProviders(target)
+    val commands = if (!slash || query.startsWith("skill:")) emptyList() else providers.flatMap { it.slashCommands }
+        .filter { it.name.contains(query, ignoreCase = true) }
+        .map { ComposerSuggestion(ComposerSuggestionKind.Command, it.name, "/${it.name}", it.description ?: it.inputHint) }
+    val skills = providers.flatMap { it.skills }.filter { skill ->
+        skill.invocable && (slash && "skill".startsWith(query) ||
+            listOfNotNull(skill.name, skill.label, skill.description).any { it.contains(skillQuery, ignoreCase = true) })
+    }.map { skill ->
+        ComposerSuggestion(ComposerSuggestionKind.Skill, skill.name, (if (slash) "/skill:" else "$") + skill.name, skill.description)
     }
-    return all.distinctBy { it.first.name }
-        .filter { query.isEmpty() || it.second.contains(query) }
-        .sortedWith(compareBy({ if (it.first.name.lowercase().startsWith(query)) 0 else 1 }, { it.first.name.lowercase() }))
+    return (commands + skills).distinctBy { it.kind to it.name.lowercase() }
+        .sortedWith(compareBy({ it.kind }, { !it.name.startsWith(if (it.kind == ComposerSuggestionKind.Skill) skillQuery else query, ignoreCase = true) }, { it.name.lowercase() }))
         .take(limit)
-        .map { it.first }
 }
 
-/** [text] with the token replaced by [name] and a trailing space, and the caret after it, ready for the next word. */
-internal fun applyComposerSuggestion(text: String, token: ComposerToken, name: String): Pair<String, Int> {
-    val insert = token.sigil + name + " "
+internal fun pathSuggestion(entry: WorkspaceEntry): ComposerSuggestion = ComposerSuggestion(
+    ComposerSuggestionKind.Path, entry.path, entry.path.substringAfterLast('/') + if (entry.directory) "/" else "",
+    entry.path.substringBeforeLast('/', "").ifBlank { null },
+)
+
+/** Replace the active token and leave the caret ready for the next word. */
+internal fun applyComposerSuggestion(text: String, token: ComposerToken, suggestion: ComposerSuggestion): Pair<String, Int> {
+    val insert = when (suggestion.kind) {
+        ComposerSuggestionKind.Command -> "/${suggestion.name}"
+        ComposerSuggestionKind.Skill -> "\$${suggestion.name}"
+        ComposerSuggestionKind.Path -> workspaceFileLink(suggestion.name)
+    } + " "
     return text.substring(0, token.start) + insert + text.substring(token.end) to token.start + insert.length
 }

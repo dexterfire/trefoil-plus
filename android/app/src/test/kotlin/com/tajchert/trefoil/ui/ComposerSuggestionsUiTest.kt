@@ -2,6 +2,7 @@ package com.tajchert.trefoil.ui
 
 import android.view.InputDevice
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -36,9 +37,18 @@ class ComposerSuggestionsUiTest {
         ),
     )
     private val sent = mutableListOf<Pair<String, FollowUpMode?>>()
+    private val checkout = state.copy(
+        projects = listOf(Project("project", "Fixture", "E:/project")),
+        threads = listOf(ThreadSummary("fixture", "project", "Fixture")),
+        selectedWorktreePath = "E:/worktree",
+        selectedModel = ModelOption("codex", "gpt-5"),
+    )
 
-    private fun conversation(state: ClientState = this.state) =
-        compose.setContent { MaterialTheme { Conversation(state, {}, {}, { _, _, _ -> }, submitMessage = { s, m -> sent += s.text to m }) } }
+    private fun conversation(state: ClientState = this.state, lookup: ComposerLookup? = null) = compose.setContent {
+        CompositionLocalProvider(LocalComposerLookup provides lookup) {
+            MaterialTheme { Conversation(state, {}, {}, { _, _, _ -> }, submitMessage = { s, m -> sent += s.text to m }) }
+        }
+    }
 
     private fun field() = compose.onNode(hasSetTextAction())
     private fun fieldText() = field().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
@@ -68,6 +78,51 @@ class ComposerSuggestionsUiTest {
         // An agent-only skill never appears, whatever the query.
         compose.onAllNodesWithText("\$hidden").fetchSemanticsNodes().isEmpty()
         compose.runOnIdle { assertTrue(sent.isEmpty()) }
+    }
+
+    @Test fun aSlashSelectsASkillFromTheThreadsCheckout() {
+        val provider = checkout.providers.single().copy(composerWorkspaces = mapOf("E:/worktree" to ProviderComposerCatalog(
+            emptyList(), listOf(ProviderSkill("build-fixture", "Fixture build")),
+        )))
+        conversation(checkout.copy(providers = listOf(provider)))
+        field().performTextInput("/skill:build")
+        compose.onNodeWithText("/skill:build-fixture").performClick()
+        assertEquals("\$build-fixture ", fieldText())
+        compose.runOnIdle { assertTrue(sent.isEmpty()) }
+    }
+
+    @Test fun anAtSignSearchesTheSelectedWorktreeAndPicksThePath() {
+        val requests = mutableListOf<Pair<String, String>>()
+        conversation(checkout, ComposerLookup({ false }) { target, query ->
+            requests += target.cwd to query
+            listOf(WorkspaceEntry("docs/my notes.md", directory = false))
+        })
+        field().performTextInput("@notes")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("my notes.md").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("my notes.md").performClick()
+        assertEquals("[my notes.md](docs/my%20notes.md) ", fieldText())
+        compose.runOnIdle {
+            assertEquals(listOf("E:/worktree" to "notes"), requests)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test fun newThreadAtSignSearchesTheDraftProject() {
+        val requests = mutableListOf<Pair<String, String?>>()
+        val lookup = ComposerLookup({ false }) { target, _ ->
+            requests += target.cwd to target.threadId
+            listOf(WorkspaceEntry("docs/setup.md", directory = false))
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalComposerLookup provides lookup) {
+                MaterialTheme { NewThreadSheetContent(checkout, {}, { _, _ -> error("Suggestion started a thread") }, initiallyCollapsed = true) }
+            }
+        }
+        field().performTextInput("@setup")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("setup.md").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("setup.md").performClick()
+        assertEquals("[setup.md](docs/setup.md) ", fieldText())
+        compose.runOnIdle { assertEquals(listOf("E:/project" to null), requests) }
     }
 
     @Test fun aPathNeverOpensTheList() {
