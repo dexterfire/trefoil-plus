@@ -55,6 +55,10 @@ internal fun SettingsScreen(
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
 
+            SwitchRow(stringResource(R.string.settings_preload_chat_files), preferences.preloadChatFiles) { on ->
+                onChange { it.copy(preloadChatFiles = on) }
+            }
+
             SettingsSection(stringResource(R.string.settings_pinned_projects))
             ProjectOrderChoice(preferences.list.pinnedOrder) { picked ->
                 onChange { it.copy(list = it.list.copy(pinnedOrder = picked)) }

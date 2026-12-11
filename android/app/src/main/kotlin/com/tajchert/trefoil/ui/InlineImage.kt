@@ -53,6 +53,11 @@ internal fun InlineOrCard(reference: RemoteFileReference, modifier: Modifier = M
     if (loader == null || environment == null || thread == null || !reference.isInlineImage()) {
         DownloadFileCard(reference, modifier); return
     }
+    val request = rememberPreviewRequest(reference)
+    if (!ui.preload && !request.value) {
+        DownloadFileCard(reference, modifier, preview = { PreviewButton { request.value = true } })
+        return
+    }
     var load by remember(reference.identity, environment, thread) {
         mutableStateOf<ImageLoad>(loader.cached(reference, environment, thread)?.let { ImageLoad.Ready(it) } ?: ImageLoad.Loading)
     }

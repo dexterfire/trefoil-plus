@@ -43,6 +43,37 @@ class FileDownloadCoordinator(private val scope: CoroutineScope, private val cli
         }
     }
 
+    internal suspend fun fetchMedia(reference: RemoteFileReference, environmentId: String, threadId: String, target: java.io.File) {
+        val key = DownloadKey(environmentId, threadId, DownloadKey.referenceId(reference))
+        val limit = 64L * 1024 * 1024
+        try {
+            if ((reference.sizeBytes ?: 0) > limit || !isCurrent(key)) throw java.io.IOException()
+            target.outputStream().use { file ->
+                val bounded = object : java.io.OutputStream() {
+                    private var bytes = 0L
+                    private fun reserve(count: Int) {
+                        bytes += count
+                        if (bytes > limit || !isCurrent(key)) throw java.io.IOException()
+                    }
+                    override fun write(value: Int) {
+                        reserve(1)
+                        file.write(value)
+                    }
+                    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                        reserve(length)
+                        file.write(buffer, offset, length)
+                    }
+                }
+                client.downloadFile(reference, bounded, environmentId, threadId)
+            }
+            if (!isCurrent(key)) throw java.io.IOException()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw java.io.IOException("Media preview failed", failure)
+        }
+    }
+
     fun key(reference: RemoteFileReference): DownloadKey? {
         val current = context()
         return DownloadKey(current.environmentId ?: return null, current.threadId ?: return null, DownloadKey.referenceId(reference))

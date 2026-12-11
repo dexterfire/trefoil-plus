@@ -4,6 +4,7 @@ import android.util.LruCache
 import com.tajchert.trefoil.core.model.ClientState
 import com.tajchert.trefoil.core.model.ConnectionStatus
 import com.tajchert.trefoil.core.model.HtmlRenderReference
+import com.tajchert.trefoil.core.model.RemoteFileReference
 import com.tajchert.trefoil.core.model.TrefoilClient
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderNetworkAccess
 import com.tajchert.trefoil.ui.htmlrender.HtmlRenderSubresourceFetcher
@@ -61,11 +62,14 @@ class HtmlRenderLoader internal constructor(
         // Same rule as InlineImageLoader: not canRead, which blinks off on every thread event.
         state.connection == ConnectionStatus.Connected && state.environment?.id == environmentId && state.selectedThreadId == threadId
 
-    private fun key(reference: HtmlRenderReference, environmentId: String, threadId: String) =
-        Key(environmentId, threadId, reference.file.identity)
+    private fun key(reference: RemoteFileReference, environmentId: String, threadId: String) =
+        Key(environmentId, threadId, reference.identity)
 
     /** Cached page, if any; works offline. */
     fun cached(reference: HtmlRenderReference, environmentId: String, threadId: String): String? =
+        cached(reference.file, environmentId, threadId)
+
+    internal fun cached(reference: RemoteFileReference, environmentId: String, threadId: String): String? =
         synchronized(cache) { cache.get(key(reference, environmentId, threadId))?.html }
 
     /** Drops every cached page of [environmentId], e.g. when that machine is forgotten. */
@@ -74,11 +78,15 @@ class HtmlRenderLoader internal constructor(
     }
 
     suspend fun load(reference: HtmlRenderReference, environmentId: String, threadId: String): HtmlRenderFetch {
+        return load(reference.file, environmentId, threadId)
+    }
+
+    internal suspend fun load(reference: RemoteFileReference, environmentId: String, threadId: String): HtmlRenderFetch {
         cached(reference, environmentId, threadId)?.let { return HtmlRenderFetch.Ready(it) }
         if (!isCurrent(environmentId, threadId)) return HtmlRenderFetch.NotCurrent
         val sink = LimitedSink(maxSourceBytes) { isCurrent(environmentId, threadId) }
         try {
-            client.downloadFile(reference.file, sink, environmentId, threadId)
+            client.downloadFile(reference, sink, environmentId, threadId)
             currentCoroutineContext().ensureActive()
             if (!isCurrent(environmentId, threadId)) return HtmlRenderFetch.NotCurrent
             // Copying up to 10 MiB and decoding it must not run on the main thread this is usually collected on.

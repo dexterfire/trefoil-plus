@@ -401,4 +401,9 @@
     <string name="composer_file_search_failed">Не удалось найти файлы. Проверьте подключение и доступ к файлам проекта.</string>
     <string name="composer_catalog_progress">Загружаем команды и скиллы…</string>
     <string name="composer_catalog_failed">Не удалось загрузить команды и скиллы</string>
+    <string name="settings_preload_chat_files">Автозагрузка файлов в чате</string>
+    <string name="chat_load_preview">Загрузить предпросмотр</string>
+    <string name="chat_preview_unavailable">Предпросмотр недоступен</string>
+    <string name="chat_media_play">Воспроизвести</string>
+    <string name="chat_media_pause">Пауза</string>
 </resources>

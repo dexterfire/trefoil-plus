@@ -27,7 +27,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.tajchert.trefoil.core.model.HTML_RENDER_MAX_HEIGHT
 import com.tajchert.trefoil.core.model.HtmlRenderReference
 import com.tajchert.trefoil.downloads.HtmlRenderFetch
+import com.tajchert.trefoil.core.model.RemoteFileReference
+import com.tajchert.trefoil.ui.DownloadFileCard
 import com.tajchert.trefoil.ui.LocalFileDownloadUi
+import com.tajchert.trefoil.ui.PreviewButton
+import com.tajchert.trefoil.ui.rememberPreviewRequest
 import com.tajchert.trefoil.ui.Tf
 import com.tajchert.trefoil.ui.TrefoilType
 import com.tajchert.trefoil.ui.adaptive.TfIconButton
@@ -52,14 +56,24 @@ private const val MAX_NOT_CURRENT_RETRIES = 2
  * Fetches only while connected and on the same environment and thread; cached pages render offline.
  */
 @Composable
-internal fun HtmlRenderCard(reference: HtmlRenderReference, modifier: Modifier = Modifier) {
+internal fun HtmlRenderCard(
+    reference: HtmlRenderReference,
+    modifier: Modifier = Modifier,
+    file: RemoteFileReference = reference.file,
+    requested: Boolean = false,
+) {
     val ui = LocalFileDownloadUi.current
+    val request = rememberPreviewRequest(file)
+    if (!requested && !ui.preload && !request.value) {
+        DownloadFileCard(file, modifier, preview = { PreviewButton { request.value = true } })
+        return
+    }
     val loader = ui.htmlLoader
     val environment = ui.environmentId
     val thread = ui.threadId
     fun cachedState(): HtmlRenderState? =
         if (loader == null || environment == null || thread == null) null
-        else loader.cached(reference, environment, thread)?.let { HtmlRenderState.Ready(it) }
+        else loader.cached(file, environment, thread)?.let { HtmlRenderState.Ready(it) }
     var state by remember(reference, environment, thread, loader) {
         mutableStateOf(cachedState() ?: if (ui.canDownload && loader != null) HtmlRenderState.Loading else HtmlRenderState.Offline)
     }
@@ -76,7 +90,7 @@ internal fun HtmlRenderCard(reference: HtmlRenderReference, modifier: Modifier =
         if (current is HtmlRenderState.Failed && failedAttempt == attempt) return@LaunchedEffect
         if (!ui.canDownload) { state = cachedState() ?: HtmlRenderState.Offline; return@LaunchedEffect }
         state = HtmlRenderState.Loading
-        state = when (val result = loader.load(reference, environment, thread)) {
+        state = when (val result = loader.load(file, environment, thread)) {
             is HtmlRenderFetch.Ready -> HtmlRenderState.Ready(result.html)
             HtmlRenderFetch.NotCurrent -> {
                 // Rerun once or twice (bounded) if the connection is back; otherwise Offline offers Retry.

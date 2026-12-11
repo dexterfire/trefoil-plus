@@ -31,6 +31,8 @@ data class FileDownloadUi(
     val onInstall: (CompletedDownload) -> Unit = {},
     val imageLoader: InlineImageLoader? = null,
     val htmlLoader: HtmlRenderLoader? = null,
+    val preload: Boolean = true,
+    val fetchMedia: (suspend (RemoteFileReference, String, String, java.io.File) -> Unit)? = null,
 )
 internal val LocalFileDownloadUi = staticCompositionLocalOf { FileDownloadUi() }
 
@@ -41,14 +43,18 @@ internal fun MessageFileCards(message: ConversationMessage, modifier: Modifier =
     val images = files.filter { it.isInlineImage() }
     val others = files.filterNot { it.isInlineImage() }
     Column(modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (images.size >= 2) InlineGallery(images)
+        if (images.size >= 2 && LocalFileDownloadUi.current.preload) InlineGallery(images)
         else images.forEach { reference -> key(reference.identity) { InlineOrCard(reference) } }
-        others.forEach { reference -> key(reference.identity) { DownloadFileCard(reference) } }
+        others.forEach { reference -> key(reference.identity) { RichFileCard(reference) } }
     }
 }
 
 @Composable
-internal fun DownloadFileCard(reference: RemoteFileReference, modifier: Modifier = Modifier) {
+internal fun DownloadFileCard(
+    reference: RemoteFileReference,
+    modifier: Modifier = Modifier,
+    preview: (@Composable () -> Unit)? = null,
+) {
     val ui = LocalFileDownloadUi.current
     val key = ui.environmentId?.let { environmentId -> ui.threadId?.let { DownloadKey(environmentId, it, reference.identity) } }
     val state = ui.downloads[key]
@@ -84,6 +90,7 @@ internal fun DownloadFileCard(reference: RemoteFileReference, modifier: Modifier
                     }
                 }
             }
+            preview?.invoke()
             if (downloading) {
                 val total = state.totalBytes
                 if (total != null && total > 0) LinearProgressIndicator(progress = { (state.bytesDownloaded.toDouble() / total).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))

@@ -399,4 +399,9 @@
     <string name="composer_file_search_failed">Could not search files. Check the connection and project file access.</string>
     <string name="composer_catalog_progress">Loading commands and skills…</string>
     <string name="composer_catalog_failed">Could not load commands and skills</string>
+    <string name="settings_preload_chat_files">Preload files in chat</string>
+    <string name="chat_load_preview">Load preview</string>
+    <string name="chat_preview_unavailable">Preview unavailable</string>
+    <string name="chat_media_play">Play</string>
+    <string name="chat_media_pause">Pause</string>
 </resources>

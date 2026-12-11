@@ -50,6 +50,7 @@ data class AppPreferences(
     val forceRail: Boolean = false,
     val forcedWidthDp: Float? = null,
     val list: ListPreferences = ListPreferences(),
+    val preloadChatFiles: Boolean = true,
 )
 
 /**
@@ -95,6 +96,7 @@ class PreferenceStore(private val prefs: SharedPreferences) {
             forceRail = prefs.getBoolean(KEY_FORCE_RAIL, false),
             forcedWidthDp = width.takeIf { it > 0f },
             list = list,
+            preloadChatFiles = prefs.getBoolean("preloadChatFiles", true),
         )
     }
 
@@ -103,6 +105,7 @@ class PreferenceStore(private val prefs: SharedPreferences) {
         _state.value = next
         val list = next.list
         prefs.edit()
+            .putBoolean("preloadChatFiles", next.preloadChatFiles)
             .putString(KEY_BRIGHTNESS, next.brightness.name)
             .putString(KEY_THEME_FAMILY, next.themeFamily.name)
             .putBoolean(KEY_FORCE_RAIL, next.forceRail)
