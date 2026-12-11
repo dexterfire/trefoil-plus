@@ -2,12 +2,13 @@ package com.tajchert.trefoil.ui
 
 import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.MediaController
+import android.text.format.DateUtils
 import android.widget.VideoView
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -25,6 +26,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -129,20 +131,82 @@ private fun MediaAttachment(reference: RemoteFileReference, video: Boolean) {
 @Composable
 private fun InlineVideo(uri: Uri, onError: () -> Unit) {
     var view by remember { mutableStateOf<VideoView?>(null) }
-    PauseOnStop { view?.pause() }
-    AndroidView(
-        factory = { context ->
-            VideoView(context).also {
-                view = it
-                it.setMediaController(MediaController(context))
-                it.setOnErrorListener { _, _, _ -> onError(); true }
-                it.setOnPreparedListener { _ -> it.seekTo(1) }
-                it.setVideoURI(uri)
+    var ready by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var duration by remember { mutableIntStateOf(0) }
+    var position by remember { mutableIntStateOf(0) }
+    var seekPosition by remember { mutableStateOf<Float?>(null) }
+
+    PauseOnStop {
+        view?.pause()
+        playing = false
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            position = view?.currentPosition ?: 0
+            delay(250)
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        AndroidView(
+            factory = { context ->
+                VideoView(context).also { video ->
+                    view = video
+                    video.setOnErrorListener { _, _, _ -> onError(); true }
+                    video.setOnPreparedListener {
+                        duration = video.duration.coerceAtLeast(0)
+                        ready = true
+                        video.seekTo(1)
+                    }
+                    video.setOnCompletionListener {
+                        playing = false
+                        position = duration
+                    }
+                    video.setVideoURI(uri)
+                }
+            },
+            onRelease = { it.stopPlayback(); view = null },
+            modifier = Modifier.fillMaxWidth().height(212.dp),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                enabled = ready,
+                onClick = {
+                    view?.let { video ->
+                        if (playing) {
+                            video.pause()
+                            position = video.currentPosition
+                        } else {
+                            video.start()
+                        }
+                        playing = !playing
+                    }
+                },
+            ) {
+                Text(stringResource(if (playing) R.string.chat_media_pause else R.string.chat_media_play))
             }
-        },
-        onRelease = { it.stopPlayback(); view = null },
-        modifier = Modifier.fillMaxWidth().height(220.dp).padding(top = 8.dp),
-    )
+            Slider(
+                value = seekPosition ?: position.toFloat(),
+                onValueChange = { seekPosition = it },
+                onValueChangeFinished = {
+                    seekPosition?.toInt()?.let {
+                        view?.seekTo(it)
+                        position = it
+                    }
+                    seekPosition = null
+                },
+                valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                enabled = duration > 0,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = DateUtils.formatElapsedTime(duration.toLong() / 1000),
+                modifier = Modifier.padding(horizontal = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
 }
 
 @Composable
