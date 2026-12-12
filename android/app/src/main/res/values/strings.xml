@@ -406,4 +406,18 @@
     <string name="chat_preview_unavailable">Предпросмотр недоступен</string>
     <string name="chat_media_play">Воспроизвести</string>
     <string name="chat_media_pause">Пауза</string>
+    <string name="project_add">Добавить проект</string>
+    <string name="project_new_name">Название проекта</string>
+    <string name="project_remote_path">Папка на ПК</string>
+    <string name="project_remote_path_hint">Введите путь, например E:/ или ~/</string>
+    <string name="project_open_folder">Открыть папку</string>
+    <string name="project_parent_folder">На уровень выше</string>
+    <string name="project_connection_required">Дождитесь подключения к ПК</string>
+    <string name="project_browse_failed">Не удалось открыть папку. Проверьте путь и права доступа.</string>
+    <string name="project_create_failed">Не удалось добавить проект. Проверьте, не добавлена ли эта папка.</string>
+    <string name="attachment_source">Добавить вложение</string>
+    <string name="attachment_camera">Камера</string>
+    <string name="attachment_file">Файл</string>
+    <string name="attachment_camera_failed">Не удалось открыть камеру.</string>
+    <string name="attachment_file_picker_failed">Средство выбора файлов недоступно.</string>
 </resources>

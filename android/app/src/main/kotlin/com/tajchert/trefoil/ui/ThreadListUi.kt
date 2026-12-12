@@ -271,6 +271,7 @@ internal fun ThreadList(
     onCreateInProject: (String) -> Unit = {},
     onRenameProject: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteProject: (String, String) -> Unit = { _, _ -> },
+    onAddProject: (() -> Unit)? = null,
 ) {
     val environmentId = state.environment?.id
     var query by rememberSaveable(state.environment?.id) { mutableStateOf("") }
@@ -341,7 +342,7 @@ internal fun ThreadList(
     val railBeside = chrome.railPresent
     Column(Modifier.fillMaxSize().background(c.bg)) {
         ThreadListHeader(state, shell, onSearch = { if (searching || query.isNotEmpty()) { searching = false; query = "" } else searching = true },
-            chrome = chrome, compactHeight = LocalCompactHeight.current)
+            chrome = chrome, compactHeight = LocalCompactHeight.current, onAddProject = onAddProject)
         banner()
         if (searching || query.isNotEmpty()) Box(Modifier.focusRequester(searchFocus).focusGroup()) { ThreadSearchField(query, { query = it }) { query = ""; searching = false } }
         ThreadFilterChips(filter, counts, state.projects, null, { filter = it }, { selected ->

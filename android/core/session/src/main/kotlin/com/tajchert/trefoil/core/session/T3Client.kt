@@ -2241,14 +2241,14 @@ class T3Client(
      * [dropsProject] closes the selected thread first when it belongs to the project being removed, so the server ending
      * that thread's stream cannot fail the session after a successful delete.
      */
-    private suspend fun projectAction(environmentId: String, projectId: String, dropsProject: Boolean = false, build: (commandId: String) -> JsonObject): Unit = mutating {
+    private suspend fun projectAction(environmentId: String, projectId: String, dropsProject: Boolean = false, creating: Boolean = false, build: (commandId: String) -> JsonObject): Unit = mutating {
         val requestedEpoch = synchronized(lifecycleLock) { requireThreadWrite(); generation }
         projectActionMutex.withLock {
             val (epoch, payload) = synchronized(lifecycleLock) {
                 check(generation == requestedEpoch) { "Connection changed; action cancelled" }
                 requireThreadWrite()
                 check(state.value.environment?.id == environmentId) { "Machine changed; reopen the action" }
-                check(state.value.projects.any { it.id == projectId }) { "Project is unavailable" }
+                if (!creating) check(state.value.projects.any { it.id == projectId }) { "Project is unavailable" }
                 if (dropsProject && state.value.threads.firstOrNull { it.id == state.value.selectedThreadId }?.projectId == projectId) clearThreadSelection()
                 generation to build(UUID.randomUUID().toString())
             }
@@ -2258,6 +2258,36 @@ class T3Client(
             }
         }
     }
+    suspend fun browseProjectFolders(environmentId: String, directory: String): RemoteFolders {
+        val epoch = synchronized(lifecycleLock) {
+            requireThreadWrite()
+            check(state.value.environment?.id == environmentId) { "Machine changed; reopen the action" }
+            generation
+        }
+        val path = directory.trim()
+        require(path.isNotEmpty())
+        val result = rpc("filesystem.browse", buildJsonObject {
+            put("partialPath", if (path.endsWith('/') || path.endsWith('\\')) path else "$path/")
+        }, epoch).jsonObject
+        val parent = result.string("parentPath")
+        check(parent.isNotBlank()) { "Invalid folder listing" }
+        return RemoteFolders(parent, result.objects("entries").mapNotNull { entry ->
+            val name = entry.string("name")
+            val fullPath = entry.string("fullPath")
+            if (name.isBlank() || fullPath.isBlank()) null else RemoteFolder(name, fullPath)
+        })
+    }
+
+    suspend fun createProject(environmentId: String, name: String, directory: String) {
+        val title = name.trim()
+        val path = directory.trim()
+        require(title.isNotEmpty() && path.isNotEmpty())
+        val id = UUID.randomUUID().toString()
+        projectAction(environmentId, id, creating = true) { commandId ->
+            projectCreateCommand(id, title, path, commandId)
+        }
+    }
+
     /** Sends `project.update {title}`; the shell republishes the project with the new name. */
     suspend fun renameProject(environmentId: String, projectId: String, title: String) {
         val trimmed = title.trim()

@@ -28,6 +28,10 @@ data class SavedEnvironment(val id: String, val name: String, val baseUrl: Strin
 /** Authorization scheme of a saved access token: `Authorization: Bearer`, or `Authorization: DPoP` plus a per-request proof (RFC 9449). */
 @Serializable enum class AccessTokenType { Bearer, DPoP }
 /** [Serializable] for the encrypted on-device shell cache only; the wire format is parsed by the client, not by this. */
+data class RemoteFolder(val name: String, val path: String)
+
+data class RemoteFolders(val parentPath: String, val entries: List<RemoteFolder>)
+
 @Serializable
 data class Project(val id: String, val title: String, val path: String = "")
 data class ThreadTarget(val environmentId: String, val threadId: String)

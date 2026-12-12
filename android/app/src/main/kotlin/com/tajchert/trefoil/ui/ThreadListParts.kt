@@ -76,7 +76,7 @@ import com.tajchert.trefoil.ui.adaptive.focusRing
 @Composable
 internal fun ThreadListHeader(
     state: ClientState, shell: ShellActions?, onSearch: () -> Unit,
-    chrome: ThreadListChrome = ThreadListChrome(), compactHeight: Boolean = false,
+    chrome: ThreadListChrome = ThreadListChrome(), compactHeight: Boolean = false, onAddProject: (() -> Unit)? = null,
 ) {
     val c = Tf.colors
     BoxWithConstraints {
@@ -91,6 +91,7 @@ internal fun ThreadListHeader(
                 Text(state.environment?.name ?: "Треды", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
                     color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TfIconButton(TfIcons.Search, "Поиск", onSearch, iconSize = 22.dp, tint = c.text, tooltip = tooltipWithShortcut("Поиск тредов", ShortcutId.SearchThreads))
+                onAddProject?.let { TfIconButton(TfIcons.Plus, stringResource(R.string.project_add), it, enabled = state.canWriteThreads, tint = c.text) }
                 chrome.onCollapse?.let { collapse -> TfIconButton(TfIcons.PanelLeft, "Скрыть список тредов", collapse, iconSize = 22.dp, tint = c.text, tooltip = tooltipWithShortcut("Скрыть список тредов", ShortcutId.ToggleThreadList)) }
             }
             chrome != ThreadListChrome() -> {
@@ -104,6 +105,7 @@ internal fun ThreadListHeader(
                         TfTooltip(limitChipTooltip(percent)) { LimitChip(percent, limitNumber && roomyText, openUsage) }
                     }
                     TfIconButton(TfIcons.Search, "Поиск", onSearch, iconSize = 22.dp, tint = c.text, tooltip = tooltipWithShortcut("Поиск тредов", ShortcutId.SearchThreads))
+                    onAddProject?.let { TfIconButton(TfIcons.Plus, stringResource(R.string.project_add), it, enabled = state.canWriteThreads, tint = c.text) }
                     val collapse = chrome.onCollapse
                     if (collapse != null && listWidth >= CollapseMinWidth) TfIconButton(TfIcons.PanelLeft, "Скрыть список тредов", collapse, iconSize = 22.dp, tint = c.text, tooltip = tooltipWithShortcut("Скрыть список тредов", ShortcutId.ToggleThreadList))
                     else if (navigation == null && shell != null) ShellMenuButton(state, shell, c.text, description = "Меню", tooltip = "Меню приложения")
@@ -114,6 +116,7 @@ internal fun ThreadListHeader(
                 Box(Modifier.weight(1f)) { MachinePill(state, onClick = { shell?.onMachines?.invoke() }) }
                 shell?.onUsage?.let { openUsage -> LimitChip(remember(state.providers) { tightestLimitPercent(state.providers) }, limitNumber, openUsage) }
                 TfIconButton(TfIcons.Search, "Поиск", onSearch, iconSize = 22.dp, tint = c.text, tooltip = tooltipWithShortcut("Поиск тредов", ShortcutId.SearchThreads))
+                onAddProject?.let { TfIconButton(TfIcons.Plus, stringResource(R.string.project_add), it, enabled = state.canWriteThreads, tint = c.text) }
                 if (shell != null) ShellMenuButton(state, shell, c.text, description = "Меню", tooltip = "Меню приложения")
             }
         }

@@ -10,6 +10,12 @@ private fun projectCommand(type: String, projectId: String, commandId: String, e
     put("type", type); put("commandId", commandId); put("projectId", projectId); extra()
 }
 
+internal fun projectCreateCommand(projectId: String, title: String, path: String, commandId: String): JsonObject =
+    projectCommand("project.create", projectId, commandId) {
+        put("title", title)
+        put("workspaceRoot", path)
+    }
+
 /** `project.update {title}`, the only field Trefoil changes; other project fields stay as the server has them. */
 internal fun projectUpdateCommand(projectId: String, title: String, commandId: String): JsonObject =
     projectCommand("project.update", projectId, commandId) { put("title", title) }

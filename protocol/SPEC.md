@@ -97,3 +97,15 @@ No alert is raised when:
 - the phase is Completed and the thread was snoozed over that completion.
 
 Alerts depend on transitions between snapshots. A transition into an attention phase (approval or input) alerts once. While a thread is already waiting, a new request id or a change between approval and input alerts again. A request that already alerted and is still pending (the thread's own or a subagent's) does not alert again when it decides the phase once more, for example after a newer subagent request was answered, unless the posted alert is of the other kind. A transition into Failed alerts at once, and a transition into Completed alerts after 5 seconds if the same completion (`latestRunId`, `latestRunCompletedAt`) still holds. A completion settled inside those 5 seconds still alerts, once, and that alert is not tracked for later cancellation. Both terminal alerts need the thread to have started or run since its last alert, or its latest run to have changed since the previous snapshot (a new `latestRunId`, or a newer `latestRunCompletedAt`), which covers a run that started and ended between two shell updates; they are skipped when `latestRunCompletedAt` is more than 2 minutes old. A finished or failed alert belongs to the run (`latestRunId`, `latestRunCompletedAt`) it was raised for: another run's completion removes it. The first snapshot after connecting sets the baseline silently, and threads already Starting or Running then count as having worked; threads already terminal then never alert for that run. A completion first held while the app is in the foreground, or with the setting off, never posts, even if the app goes to the background before it is due. A terminal alert is posted only if the live shell is still synchronized and still shows the run the rules evaluated. A connection loss on the same environment forgets the baseline but keeps posted alerts until the next fresh shell snapshot shows whether they still apply; an environment change clears them. "Fresh" means the shell stream is synchronized, independent of the selected thread's detail subscription.
+
+### Remote project folders
+
+The active, writable environment handles `filesystem.browse {partialPath}`.
+Trefoil appends a directory separator to browse a directory's children, starts
+at `~/`, and uses the returned `parentPath` and `entries[{name, fullPath}]`.
+A typed absolute path can point to any drive visible to the Windows T3 server.
+The app sends `projects.mutate {type: "project.create", commandId, projectId,
+title, workspaceRoot}` once, with the confirmed server path and fresh UUIDs.
+The mutation returns a Project, and the shell stream publishes the new row.
+Verified with the T3 Code 0.1.15 Windows binary using
+`scripts/validate-t3-wire.mjs`.

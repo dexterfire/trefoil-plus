@@ -154,6 +154,8 @@ fun TrefoilApp(
     sendFailed: Flow<Unit> = emptyFlow(),
     onThreadAction: (ThreadTarget, ThreadAction, String?) -> Unit = { _, _, _ -> },
     onRenameProject: (String, String, String) -> Unit = { _, _, _ -> },
+    onBrowseProjectFolders: (suspend (String, String) -> com.tajchert.trefoil.core.model.RemoteFolders)? = null,
+    onCreateProject: (suspend (String, String, String) -> Unit)? = null,
     onDeleteProject: (String, String) -> Unit = { _, _ -> },
     onUndoSettlement: (SettlementUndo) -> Unit = {},
     machineProbes: Map<String, MachineProbe> = emptyMap(),
@@ -205,6 +207,7 @@ fun TrefoilApp(
         var adding by rememberSaveable { mutableStateOf(false) }
         var shortcutsOpen by rememberSaveable { mutableStateOf(false) }
         var settingsOpen by rememberSaveable { mutableStateOf(false) }
+        var creatingProjectOn by rememberSaveable { mutableStateOf<String?>(null) }
         var editingProject by rememberSaveable { mutableStateOf<String?>(null) }
         // The root key handler reads this at key time; the bindings are rebuilt after each composition (below) from the same actions the buttons call.
         val shortcutHost = remember { ShortcutHost() }
@@ -605,7 +608,10 @@ fun TrefoilApp(
                                 onEditProject = { id -> editingProject = id },
                                 onCreateInProject = { id -> creatingProject = id; creating = true },
                                 onRenameProject = onRenameProject,
-                                onDeleteProject = onDeleteProject)
+                                onDeleteProject = onDeleteProject,
+                                onAddProject = if (onCreateProject != null && onBrowseProjectFolders != null) {
+                                    { creatingProjectOn = state.environment?.id }
+                                } else null)
                         }
                     }
                 }
@@ -776,6 +782,17 @@ fun TrefoilApp(
             val density = LocalDensity.current
             val width = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp().value }
             ShellDestinationSettings(preferences, width, onPreferencesChange) { settingsOpen = false }
+        }
+        val projectMachine = creatingProjectOn?.takeIf { it == state.environment?.id }
+        if (projectMachine != null && onBrowseProjectFolders != null && onCreateProject != null) {
+            key(projectMachine) {
+                CreateProjectDialog(
+                    writable = state.canWriteThreads,
+                    browse = { onBrowseProjectFolders(projectMachine, it) },
+                    create = { title, path -> onCreateProject(projectMachine, title, path) },
+                    dismiss = { creatingProjectOn = null },
+                )
+            }
         }
         editingProject?.let { id ->
             val project = state.projects.firstOrNull { it.id == id }

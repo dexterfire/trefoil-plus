@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -25,11 +25,13 @@ const port = await new Promise((res, rej) => {
 const token = randomBytes(32).toString('hex');
 const origin = `http://127.0.0.1:${port}`;
 // Deliberately do not inherit T3, provider, telemetry, or cloud credentials.
-const child = spawn(process.execPath, [resolve(t3Root, 'apps/server/src/bin.ts'),
+const binary = process.env.TREFOIL_WIRE_T3_BIN;
+const child = spawn(binary ?? process.execPath, [...(binary ? [] : [resolve(t3Root, 'apps/server/src/bin.ts')]),
   '--mode', 'web', '--host', '127.0.0.1', '--port', String(port),
   '--base-dir', resolve(root, 'state'), '--no-browser', '--dev-url', 'http://127.0.0.1:9'], {
   cwd: root,
-  env: { PATH: process.env.PATH, HOME: home, TMPDIR: root, LANG: 'en_US.UTF-8',
+  env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: home,
+    HOME: home, TMPDIR: root, TEMP: root, TMP: root, LANG: 'en_US.UTF-8',
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: 'false', T3CODE_DEV_AUTH_TOKEN: token,
     T3CODE_LOG_LEVEL: 'None', T3CODE_TRACE_TIMING_ENABLED: 'false' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -39,6 +41,7 @@ const childExit = new Promise(res => child.once('exit', res));
 child.stdout.resume();
 child.stderr.resume();
 let socket;
+let disposableWorkspace;
 try {
   let ready = false;
   for (let attempt = 0; attempt < 240; attempt++) {
@@ -153,10 +156,19 @@ try {
     socket.send(JSON.stringify({ _tag: 'Request', id, tag, payload, headers: [] }));
     return (await waitFor(event => event._tag === 'Exit' && event.requestId === id)).exit;
   };
-  const workspaceRoot = resolve(root, 'workspace');
-  await mkdir(workspaceRoot);
+  const workspaceParent = process.env.TREFOIL_WIRE_WORKSPACE_PARENT ?? root;
+  const workspaceRoot = await mkdtemp(resolve(workspaceParent, 'trefoil-wire-project-'));
+  disposableWorkspace = workspaceRoot;
+  const folders = await rpc('filesystem.browse', { partialPath: workspaceParent + sep });
+  assert.equal(folders._tag, 'Success', 'browse folders on the server');
+  const chosen = folders.value.entries.find(entry => entry.fullPath === workspaceRoot);
+  assert.ok(chosen, 'server lists the disposable workspace');
+  const nested = await rpc('filesystem.browse', { partialPath: chosen.fullPath + sep });
+  assert.equal(nested._tag, 'Success', 'open a folder returned by browse');
+  assert.equal(nested.value.parentPath, workspaceRoot);
   const project = await rpc('projects.mutate', { type: 'project.create', commandId: 'wire-project', projectId: 'wire-project', title: 'Wire check', workspaceRoot });
   assert.equal(project._tag, 'Success', 'disposable project creation');
+  assert.equal(project.value.workspaceRoot, chosen.fullPath);
   const provider = config.providers.find(candidate => candidate.models.length > 0);
   assert.ok(provider, 'a provider lists a model');
   const launch = { commandId: 'wire-launch', threadId: 'wire-thread', projectId: 'wire-project', title: 'Wire check',
@@ -198,7 +210,7 @@ try {
   });
   assert.equal(deleted._tag, 'Success', 'project delete');
   assert.equal(deleted.value.id, 'wire-project');
-  console.log('PASS: project rename/delete return Project; archive snapshot loads the archived thread; unarchive removes it.');
+  console.log('PASS: remote folder browsing and project create/rename/delete return the selected project; archive snapshot loads the archived thread; unarchive removes it.');
   console.log(`PASS: isolated actual T3 server; native pairing OAuth Bearer/session/ticket; /ws protocol 2; Ping/Pong; config (${config.providers.length} providers, ${modelCount} models, defaultRuntimeMode); empty shell + synchronized marker; Ack/Interrupt/Exit; launch with client ids, commandId replay, typed rejection.`);
 } finally {
   socket?.close();
@@ -208,5 +220,6 @@ try {
     child.kill('SIGKILL');
     await childExit;
   }
+  if (disposableWorkspace) await rm(disposableWorkspace, { recursive: true, force: true, maxRetries: 5 });
   await rm(root, { recursive: true, force: true });
 }

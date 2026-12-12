@@ -47,6 +47,9 @@ class ShellRefreshTest {
                     "orchestration.getArchivedShellSnapshot" -> archive?.let {
                         webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":${it()}}}""")
                     }
+                    "filesystem.browse" -> webSocket.send(
+                        """{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Success","value":{"parentPath":"E:\\Projects","entries":[{"name":"Sample","fullPath":"E:\\Projects\\Sample"}]}}}"""
+                    )
                     "projects.mutate" -> {
                         val payload = frame.obj("payload")
                         val project = """{"id":"${payload.string("projectId")}","title":"Renamed","workspaceRoot":"/tmp/p"}"""
@@ -215,9 +218,14 @@ class ShellRefreshTest {
         val f = fixture { _, _ -> "${snapshot(row("completed"))}, {\"kind\":\"synchronized\"}" }
         try {
             f.connect()
+            val folders = f.client.browseProjectFolders("env-1", "E:\\Projects")
+            assertEquals("E:\\Projects", folders.parentPath)
+            val chosen = folders.entries.single()
+            assertEquals("E:\\Projects\\Sample", chosen.path)
+            f.client.createProject("env-1", "Sample", chosen.path)
             f.client.renameProject("env-1", "p", "Renamed")
             f.client.deleteProject("env-1", "p")
-            assertEquals(2, f.requests.count { it.first == "projects.mutate" })
+            assertEquals(3, f.requests.count { it.first == "projects.mutate" })
             assertTrue(f.requests.none { it.first == "orchestration.dispatchCommand" })
             assertTrue(f.client.state.value.canWriteThreads)
         } finally { f.close() }

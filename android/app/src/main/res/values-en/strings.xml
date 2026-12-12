@@ -404,4 +404,18 @@
     <string name="chat_preview_unavailable">Preview unavailable</string>
     <string name="chat_media_play">Play</string>
     <string name="chat_media_pause">Pause</string>
+    <string name="project_add">Add project</string>
+    <string name="project_new_name">Project name</string>
+    <string name="project_remote_path">Folder on the remote machine</string>
+    <string name="project_remote_path_hint">Enter a path, for example E:/ or ~/</string>
+    <string name="project_open_folder">Open folder</string>
+    <string name="project_parent_folder">Parent folder</string>
+    <string name="project_connection_required">Wait for the connection to the machine</string>
+    <string name="project_browse_failed">Could not open the folder. Check its path and permissions.</string>
+    <string name="project_create_failed">Could not add the project. Check if this folder is already used by a project.</string>
+    <string name="attachment_source">Add attachment</string>
+    <string name="attachment_camera">Camera</string>
+    <string name="attachment_file">File</string>
+    <string name="attachment_camera_failed">Could not open the camera.</string>
+    <string name="attachment_file_picker_failed">No file picker is available.</string>
 </resources>

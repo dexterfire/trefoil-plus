@@ -130,7 +130,31 @@ class MainActivity : ComponentActivity() {
         return lastPathSegment
     }
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        val target = model.attachmentPickerTarget.value ?: return@registerForActivityResult
+        attachPickedFiles(uris)
+    }
+
+    private val captureFile get() = java.io.File(cacheDir, "composer-camera/Photo.jpg")
+    private val cameraPicker = registerForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val file = captureFile
+        try {
+            val uri = if (captured) cameraUri(file) else null
+            attachPickedFiles(listOfNotNull(uri), file)
+        } catch (_: IllegalArgumentException) {
+            file.delete()
+            model.finishPickingAttachments()
+            model.attachmentFailed(getString(R.string.attachment_camera_failed))
+        }
+    }
+
+    private fun cameraUri(file: java.io.File): Uri =
+        androidx.core.content.FileProvider.getUriForFile(this, "$packageName.composer-camera", file)
+
+    private fun attachPickedFiles(uris: List<Uri>, temporaryFile: java.io.File? = null) {
+        val target = model.attachmentPickerTarget.value
+        if (target == null) {
+            temporaryFile?.delete()
+            return
+        }
         lifecycleScope.launch {
             try {
                 for (uri in uris) {
@@ -159,20 +183,48 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } finally {
+                temporaryFile?.delete()
                 model.finishPickingAttachments()
             }
         }
     }
 
     private fun pickAttachments(target: com.tajchert.trefoil.core.session.ComposerDraftKey) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.attachment_source)
+            .setItems(arrayOf(getString(R.string.attachment_camera), getString(R.string.attachment_file))) { _, choice ->
+                launchAttachmentPicker(target, camera = choice == 0)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun launchAttachmentPicker(target: com.tajchert.trefoil.core.session.ComposerDraftKey, camera: Boolean) {
         if (!model.beginPickingAttachments(target)) return
         try {
-            filePicker.launch("*/*")
+            if (camera) {
+                val file = captureFile
+                file.parentFile?.mkdirs()
+                file.outputStream().close()
+                cameraPicker.launch(cameraUri(file))
+            } else {
+                filePicker.launch("*/*")
+            }
         } catch (_: android.content.ActivityNotFoundException) {
-            model.finishPickingAttachments()
-            model.attachmentFailed("No file picker is available.")
+            attachmentPickerFailed(camera)
+        } catch (_: java.io.IOException) {
+            attachmentPickerFailed(camera)
+        } catch (_: SecurityException) {
+            attachmentPickerFailed(camera)
         }
     }
+
+    private fun attachmentPickerFailed(camera: Boolean) {
+        model.finishPickingAttachments()
+        if (camera) captureFile.delete()
+        model.attachmentFailed(getString(if (camera) R.string.attachment_camera_failed else R.string.attachment_file_picker_failed))
+    }
+
     private val notificationPermission: androidx.activity.result.ActivityResultLauncher<String> = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Denied changes nothing else: the keep-alive service still runs, and Android only hides its notifications.
         permissionRequests.finished()
@@ -318,6 +370,8 @@ class MainActivity : ComponentActivity() {
                 onStopSubagent = model::stopSubagent,
                 onThreadAction = model::threadAction,
                 onRenameProject = model::renameProject,
+                onBrowseProjectFolders = model::browseProjectFolders,
+                onCreateProject = model::createProject,
                 onDeleteProject = model::deleteProject,
                 isRefreshing = refreshing,
                 onRefresh = model::refresh,

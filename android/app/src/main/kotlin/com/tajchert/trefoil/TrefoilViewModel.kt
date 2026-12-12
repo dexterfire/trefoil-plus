@@ -957,6 +957,11 @@ class TrefoilViewModel internal constructor(
     suspend fun searchComposerPaths(target: ComposerTarget, query: String) = client.searchComposerPaths(target, query)
     fun stopSubagent(id: String) = mutation("Agent stop failed or its outcome is uncertain. Check the agent before trying again.") { client.stopSubagent(id) }
     fun threadAction(target: ThreadTarget, operation: ThreadAction, value: String?) = mutation("Could not update thread. Check its status before trying again.") { client.threadAction(target, operation, value) }
+    suspend fun browseProjectFolders(environmentId: String, directory: String) = client.browseProjectFolders(environmentId, directory)
+
+    suspend fun createProject(environmentId: String, name: String, directory: String) =
+        mutationsInFlight.tracked { client.createProject(environmentId, name, directory) }
+
     fun renameProject(environmentId: String, projectId: String, title: String) = mutation("Could not rename the project. Check the connection and try again.") { client.renameProject(environmentId, projectId, title) }
     fun deleteProject(environmentId: String, projectId: String) = mutation("Could not delete the project. Check its threads before trying again.") { client.deleteProject(environmentId, projectId) }
     fun undoSettlement(undo: SettlementUndo) = mutation("Could not undo settlement. Check the thread status.") { client.undoSettlement(undo) }

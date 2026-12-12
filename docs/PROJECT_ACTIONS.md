@@ -1,7 +1,10 @@
 # Project actions
 
 A project's heading in the thread list carries its own menu (⋮): expand/collapse,
-pin/unpin, icon and colour, and the two server mutations below. The All filter
+pin/unpin, icon and colour, and the rename/delete mutations below. The **Add project** button in the list
+header opens the active machine's folder picker. Open a directory, enter a
+project name, and confirm. To switch Windows drives, enter its root (for example
+`E:/`) and open it. Trefoil registers the existing directory with the T3 server. The All filter
 shows project headings even when the project has no active threads. Rename and
 delete require a live, synchronized shell (`canWriteThreads`) for that environment.
 
